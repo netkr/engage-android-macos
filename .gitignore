@@ -1,0 +1,17 @@
+/.local-workspace
+/.android-build-tools/
+/Game/
+/AndroidCore/build/
+/AndroidCore/vendor/inputs/
+__pycache__/
+*.pyc
+*.p12
+*.keystore
+*.jks
+*.keys
+*Private.apk
+*.nsp
+*.xci
+*.nca
+*.engagepack
+*.engagepack.part

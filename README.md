@@ -1,0 +1,39 @@
+# Engage Android
+
+《火焰纹章 Engage》2.0.0 的非官方 Android 原生移植，基于 [Somniel v0.1.7a](https://github.com/teton-dev/somniel)。支持 64 位 ARM 设备，最低系统版本为 Android 10（API 29）。
+
+## 游玩
+
+首次运行时，点「选择 2.0.0 游戏 NSP」，选择自己导出的、含完整 2.0.0 游戏内容的文件。默认构建会在需要时提示导入自己的密钥。完成导入后点「启动游戏」。仓库仅发布移植项目，游戏资源、存档和密钥由玩家自行保管。
+
+游戏内用安卓返回手势或返回键打开「游戏设置」。在「数值与资源」中可以直接修改角色 SP 和军队资源、调整经验和 SP 获取倍率，以及开关 36 项金手指。触控布局、图形选项、存档导入和导出的操作见[安卓版使用说明](./Engage-安卓版使用说明.txt)。
+
+## 源码
+
+| 目录 | 内容 |
+| --- | --- |
+| `AndroidCore/platform/` | 安卓适配、画面修正、中文界面与训练器接入 |
+| `AndroidCore/vendor/somniel/` | Somniel 宿主、第三方组件和本项目修改过的 NSP 导入器 |
+| `AndroidCore/tools/` | 构建、安装与资源处理脚本 |
+| `Trainer/` | 角色 SP、资源和金手指的共享逻辑 |
+
+## 在 Windows 上构建
+
+当前构建脚本依赖本地开发环境。克隆仓库后，需要准备以下输入。
+
+- 安装 Python 3 和带 `javac` 的 JDK 17 或更高版本，并设置 `JAVA_HOME`。
+- 将 `ENGAGE_LOCAL_WORKSPACE` 指向外部依赖目录。脚本会在其中寻找 `.android-build-tools/` 下的 Android SDK Platform 35、Build Tools 35、NDK r27c 和本地签名文件 `signing/debug.p12`。具体工具目录布局见[构建脚本](./AndroidCore/tools/build_game_host.py)。
+- 同一外部目录还需包含电脑版开发环境的 `Game/launcher-current.txt`、`Game/.launcher/<版本>/runtime/`、该版本的 `LICENSE`，以及 `Trainer/build/runtime/deps/include/` 头文件。
+- 将与脚本固定 SHA-256 匹配的上游参考 APK 放在 `AndroidCore/vendor/inputs/Somniel-reference.apk`。首次构建需要下载并校验 Java 依赖及相应的许可文件。
+
+准备好依赖后，在仓库根目录运行以下命令。
+
+```powershell
+python AndroidCore/tools/build_game_host.py
+```
+
+安装包输出到 `AndroidCore/build/Engage-Android-Game.apk`。默认构建不含密钥。
+
+## 许可证与致谢
+
+本分支于 2026 年 11 月 27 日发布的源码包含对上游 NSP 解析和密钥导入流程的修改。本项目沿用 Somniel 的 [GNU GPL v3.0](./LICENSE)。各第三方组件保留原有许可和署名，详见[第三方声明](./AndroidCore/vendor/somniel/THIRD_PARTY_NOTICES.md)和[上游项目说明](./AndroidCore/vendor/somniel/README.md)。

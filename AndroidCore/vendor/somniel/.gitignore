@@ -1,0 +1,12 @@
+build/
+.gradle/
+local.properties
+*.apk
+runs/
+
+signing/
+.cxx/
+scripts/*.png
+# vendored upstream clone, unmodified: see third_party/SDL-VERSION.txt
+third_party/SDL/
+tools/dsui_test/*.exe
