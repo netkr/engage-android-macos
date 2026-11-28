@@ -51,16 +51,13 @@ static int parse_layout(const uint8_t *h, NsoModule *m) {
     return 0;
 }
 
-int nso_peek_size(const char *path, uint32_t *image_size) {
+int nso_peek_layout(const char *path, NsoModule *layout) {
     uint8_t h[0x100];
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
     size_t n = fread(h, 1, sizeof h, f);
     fclose(f);
-    NsoModule m;
-    if (n != sizeof h || parse_layout(h, &m) != 0) return -1;
-    *image_size = m.image_size;
-    return 0;
+    return n == sizeof h ? parse_layout(h, layout) : -1;
 }
 
 int nso_load(const char *path, const char *name, uint64_t base, NsoModule *out) {

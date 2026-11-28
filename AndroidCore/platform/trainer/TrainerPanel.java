@@ -207,7 +207,7 @@ final class TrainerPanel {
             if (characters.selected && rosterIndex(characters.id) == -1) characters.reset();
         }
         String reason = "";
-        if (!supported) reason = "等待兼容的《火焰纹章 Engage》2.0.0 游戏加载。";
+        if (!supported) reason = "数值与资源和金手指需要游戏 2.0.0。使用该版本时，请先载入游戏。";
         else if (page == 0 && state[1] == 0) reason = "载入存档并进入据点、世界地图或战场后即可编辑。";
         else if (page == 1 && (rosterToken == 0 || roster.length == 1))
             reason = "尚未读取到队伍名单，请在进入地图或据点后查看。";

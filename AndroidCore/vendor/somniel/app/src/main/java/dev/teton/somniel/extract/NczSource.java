@@ -80,6 +80,7 @@ final class NczSource implements Source {
         return true;
     }
     public long size() { return length; }
+    synchronized long remainingScratchBytes() { return ready == null ? length : 0; }
     private void poll() throws IOException {
         if (cancelled.getAsBoolean() || (installCancelled != null && installCancelled.getAsBoolean()) || Thread.currentThread().isInterrupted())
             throw new InterruptedIOException("已取消导入。");
@@ -100,7 +101,7 @@ final class NczSource implements Source {
         if (closed || len < 0 || pos < 0 || pos > length - len) throw new IOException("NCZ 读取范围无效。");
         poll();
         if (len == 0) return;
-        if (pos + len <= HEADER) raw.readFully(pos, b, off, len);
+        if (ready == null && pos + len <= HEADER) raw.readFully(pos, b, off, len);
         else {
             if (ready == null) materialize();
             ready.readFully(pos, b, off, len);

@@ -27,14 +27,12 @@
 #include <unistd.h>
 
 #include "debug_log.h"
+#include "engage_version.h"
 #include "guest.h"
 #include "hook.h"
 
 uint64_t rt_call(GuestCtx *c, uint64_t fn, int n, ...); /* nvn_glue.c */
 extern const char *som_data_dir(void);
-
-static const uint8_t kMainBuildId[16] = {0x8c, 0x08, 0xb9, 0x71, 0x9e, 0x08, 0x5f, 0x91,
-                                         0x84, 0x7b, 0x5e, 0x0f, 0x93, 0x5d, 0x94, 0x88};
 
 #define RVA_VSYNC_COUNT  0x0250cfb0u /* GameTime.get_VsyncFixedCount: mov x0, xzr */
 #define RVA_VSYNC_TIME   0x0250cfc0u /* GameTime.get_VsyncFixedTime: stp x29, x30, [sp, #-0x20]! */
@@ -495,11 +493,16 @@ void game_patches_apply(const NsoModule *mods, int nmods, Island *isl, int nisl)
     for (int i = 0; i < nmods; i++)
         if (!strcmp(mods[i].name, "main")) main_m = &mods[i];
     if (!main_m) return;
-    if (memcmp(main_m->build_id, kMainBuildId, sizeof kMainBuildId)) {
+    if (engage_version_of(main_m->build_id) != ENGAGE_2_0_0) {
         som_log("patches: frame rate and render scale skipped: main is not Engage 2.0.0 (build id differs)");
         return;
     }
     for (size_t i = 0; i < sizeof kSites / sizeof kSites[0]; i++) {
+        if (kSites[i].rva < main_m->text_off ||
+            (uint64_t)kSites[i].rva + 4 > (uint64_t)main_m->text_off + main_m->text_size) {
+            som_log("patches: skipped: main+%#x lies outside text", kSites[i].rva);
+            return;
+        }
         uint32_t cur = *(const uint32_t *)(main_m->base + kSites[i].rva);
         if (cur != kSites[i].orig) {
             som_log("patches: skipped: main+%#x is %08x, expected %08x (another mod patched it?)", kSites[i].rva, cur,

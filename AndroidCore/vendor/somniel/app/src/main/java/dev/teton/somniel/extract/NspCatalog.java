@@ -10,6 +10,7 @@ final class NspCatalog {
     static final long BASE_ID = 0x0100A6301214E000L;
     static final long PATCH_ID = BASE_ID + 0x800;
     static final long DLC_ID = BASE_ID + 0x1000;
+    static final long UNKNOWN_VERSION = -1, BASE_VERSION = 0;
     static final long HOST_VERSION = 327680; // Engage 2.0.0 CNMT version
     private final String label;
     private final GameContainer container;
@@ -17,7 +18,7 @@ final class NspCatalog {
     private final Nca.TitleKeys tickets;
     private final Map<String,GameContainer.Entry> archives = new LinkedHashMap<>();
 
-    static final class Content {
+    final class Content {
         final String hash, id;
         final Source raw;
         final Nca nca;
@@ -34,6 +35,13 @@ final class NspCatalog {
             this.nca = nca;
             this.size = entry.size;
             this.compressed = entry.compressed;
+        }
+
+        Nca openVerified(Source source) throws IOException {
+            Nca checked = new Nca(source,keys,tickets);
+            if (!Arrays.equals(checked.hdr,nca.hdr))
+                throw new ExtractException("游戏来源在扫描后发生变化，请重新扫描。");
+            return checked;
         }
     }
 
@@ -128,15 +136,22 @@ final class NspCatalog {
         }
         if (contents.isEmpty() || (index == 0 && contents.size() != 1))
             throw new ExtractException("清单中的主程序或 DLC 数据无效。");
-        boolean supported = true;
+        long programVersion = UNKNOWN_VERSION;
         if (index == 0) {
             Content program = contents.get(0);
-            // A streaming NCZ can place ExeFS at the very end. Read only its headers during preview.
+            // A streaming NCZ's main can be at the end. Preview its CNMT, then verify the main ID during import.
             boolean hasRom = Extractor.hasRomLayout(program.nca,patch);
             if (base && !hasRom) throw new ExtractException("游戏本体缺少完整的 RomFS 数据。");
-            supported = hasRom && (program.compressed ? version == HOST_VERSION
-                    : Extractor.hasSupportedBuild(program.nca));
+            if (hasRom && (!patch || version >= HOST_VERSION)) {
+                if (program.compressed) {
+                    if (version == HOST_VERSION || (base && version == BASE_VERSION)) programVersion = version;
+                } else {
+                    programVersion = Extractor.programVersion(program.nca);
+                    if (programVersion == BASE_VERSION && (!base || version != BASE_VERSION))
+                        programVersion = UNKNOWN_VERSION;
+                }
+            }
         }
-        return new ImportSelection.Candidate(label,id,version,index,required,contents,supported);
+        return new ImportSelection.Candidate(label,id,version,index,required,contents,programVersion);
     }
 }

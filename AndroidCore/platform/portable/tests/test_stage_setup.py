@@ -36,6 +36,8 @@ class PortableActivityTest(unittest.TestCase):
         setup = (PORTABLE / "PortableSetup.java").read_text(encoding="utf-8")
         self.assertIn("fingerprint(options.get(i).token)", setup)
         self.assertIn("导入时校验主程序与资源", setup)
+        self.assertIn("append(result.targetDisplayVersion)", setup)
+        self.assertNotIn("目标版本　2.0.0", setup)
 
     def test_wiring_before_sdl_and_existing_install_guard(self):
         path = PORTABLE.parents[1] / "vendor/somniel/app/src/main/java/dev/teton/somniel/SomnielActivity.java"

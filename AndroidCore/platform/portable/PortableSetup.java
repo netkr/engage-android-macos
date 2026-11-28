@@ -354,7 +354,13 @@ final class PortableSetup {
             StringBuilder out = new StringBuilder("导入预览");
             if (result.base != null) out.append("\n本体　").append(describe(result.base));
             if (result.update != null) out.append("\n更新　").append(describe(result.update));
-            if (result.problem == null) out.append("\n目标版本　2.0.0（导入时校验主程序与资源）");
+            if (result.targetDisplayVersion != null) {
+                out.append("\n目标版本　").append(result.targetDisplayVersion).append("（导入时校验主程序与资源）");
+                if ("1.0.0".equals(result.targetDisplayVersion)) {
+                    out.append("\n原版 1.0.0 使用原生帧率，内置金手指需要 2.0.0。");
+                    if (replacing) out.append("从新版切回原版前，建议先导出已有存档。");
+                }
+            }
             out.append("\nDLC　").append(result.dlc.size()).append(" 项");
             for (ImportSelection.Candidate dlc : result.dlc)
                 out.append("\n　").append(String.format(Locale.ROOT,"%016X", dlc.titleId)).append("　").append(describe(dlc));
@@ -446,9 +452,7 @@ final class PortableSetup {
             } else if (needsKeys(error)) {
                 step = Step.KEYS;
                 detail = "请选择自己的 prod.keys，以及需要时的 title.keys。应用会继续扫描已选来源。";
-            } else if (error instanceof Extractor.NeedUpdateException)
-                detail = "缺少与本体匹配的 2.0.0 更新。请补选更新文件。";
-            else if (detail.toLowerCase(Locale.ROOT).contains("enospc"))
+            } else if (detail.toLowerCase(Locale.ROOT).contains("enospc"))
                 detail = "手机可用空间不足。请腾出空间后重新扫描。";
             else if (detail.isEmpty()) detail = "无法导入，请确认文件已完整复制并可读取。";
             save(); idle(detail);

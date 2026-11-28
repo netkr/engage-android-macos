@@ -108,7 +108,7 @@ typedef struct NsoModule {
 } NsoModule;
 
 int nso_load(const char *path, const char *name, uint64_t base, NsoModule *out);
-int nso_peek_size(const char *path, uint32_t *image_size);
+int nso_peek_layout(const char *path, NsoModule *layout);
 
 /* patching (patcher.c) */
 typedef struct PatchStats {

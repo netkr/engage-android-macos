@@ -122,11 +122,18 @@ public class GameContainerTest {
             }
             for (boolean blocked : new boolean[]{false,true}) {
                 byte[] expected = MessageDigest.getInstance("SHA-256").digest(data);
-                try (NczSource archive = new NczSource(bytes(ncz(blocked)),plain,scratch,()->false)) {
+                byte[] source = ncz(blocked);
+                try (NczSource archive = new NczSource(bytes(source),plain,scratch,()->false)) {
+                    assert archive.remainingScratchBytes() == data.length;
                     long[] progress = {0};
                     byte[] actual = archive.digest(()->false,done -> progress[0] = done);
                     assert Arrays.equals(expected,actual);
                     assert progress[0] == data.length;
+                    assert archive.remainingScratchBytes() == 0;
+                    source[0x210] ^= 1;
+                    byte[] restored = new byte[1];
+                    archive.readFully(0x210,restored,0,1);
+                    assert restored[0] == data[0x210];
                     assert Arrays.equals(expected,archive.digest(()->false,done -> { throw new AssertionError("redecoded"); }));
                 }
             }

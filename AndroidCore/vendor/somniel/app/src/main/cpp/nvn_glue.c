@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "debug_log.h"
+#include "engage_version.h"
 #include "hook.h"
 #include "nvn/gfx.h"
 #include "nvn/host.h"
@@ -143,6 +144,8 @@ static void stall_dump(void) {
         if (f) { fputs("Renderer stalled: no GPU submit for 8 s\n", f); fclose(f); }
     }
     sync_debug_dump();
+    /* The following CRI stack layouts and main-relative locations were identified in 2.0.0. */
+    if (engage_active_version() != ENGAGE_2_0_0) return;
     for (int i = 0; i < WD_THREADS; i++) {
         GuestCtx *c = g_ctx_of[i];
         if (!c) continue;

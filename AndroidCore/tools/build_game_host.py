@@ -4,7 +4,7 @@ Run from the existing workspace. Uses the pinned source distribution, and SDL3
 and its Android redistributables from the author's hash-checked release APK.
 
 Pass --prod-keys PATH for a private APK with import keys. The default build
-contains no keys. Both launch straight into the 2.0.0 NSP picker on first use.
+contains no keys. Both open the game import screen on first use.
 """
 import argparse
 import concurrent.futures
@@ -287,7 +287,7 @@ def package(native, key_assets):
     run(BT / "aapt2.exe", "link", "-I", WORK / "framework.apk", "--manifest", xml,
         "--java", generated, "--custom-package", "dev.teton.somniel",
         "--min-sdk-version", "29", "--target-sdk-version", "35",
-        "--version-code", "6", "--version-name", "0.1.7a-import.1", "-A", MAIN / "assets", "-o", raw, resources)
+        "--version-code", "7", "--version-name", "0.1.7a-import.2", "-A", MAIN / "assets", "-o", raw, resources)
     java = JDK / "java.exe"
     dependencies = java_dependencies()
     dex_files = build_java_dex(generated / "dev/teton/somniel/R.java", dependencies)

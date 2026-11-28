@@ -17,6 +17,7 @@ public final class OriginalNspTest {
     static final String[] NAMES = {"main","main.npdm","rtld","sdk","subsdk0"};
     static final byte[] ID = { (byte)0x8c,8,(byte)0xb9,0x71,(byte)0x9e,8,0x5f,(byte)0x91,
             (byte)0x84,0x7b,0x5e,15,(byte)0x93,0x5d,(byte)0x94,(byte)0x88 };
+    static final byte[] ORIGINAL_ID = Keys.fromHex("e7e1382d5eb931b0d4bda894b707ac9200000000000000000000000000000000");
     static ByteBuffer le(byte[] b) { return ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN); }
     static byte[] ascii(String s) { return s.getBytes(StandardCharsets.US_ASCII); }
     static byte[] pfs(Map<String,byte[]> files) {
@@ -100,10 +101,18 @@ public final class OriginalNspTest {
         return title(id,patch,supported,marker,false);
     }
     static Map<String,byte[]> title(long id, boolean patch, boolean supported, int marker, boolean bktr) throws Exception {
+        return title(id,patch,supported ? ID : new byte[32],marker,bktr);
+    }
+    static Map<String,byte[]> title(long id, boolean patch, byte[] buildId, int marker, boolean bktr) throws Exception {
+        return title(id,patch,buildId,marker,bktr,false);
+    }
+    static Map<String,byte[]> title(long id, boolean patch, byte[] buildId, int marker,
+                                    boolean bktr, boolean compressed) throws Exception {
         Map<String,byte[]> files=new LinkedHashMap<>(), ex=new LinkedHashMap<>();
+        if (compressed) ex.put("pad",new byte[0x4000]); // Ensure the main ID is beyond the NCZ header.
         for(String n:NAMES){
             byte[] module=new byte[256]; System.arraycopy(ascii(n.equals("main.npdm")?"META":"NSO0"),0,module,0,4);
-            if(n.equals("main")&&supported)System.arraycopy(ID,0,module,0x40,ID.length);
+            if(n.equals("main"))System.arraycopy(buildId,0,module,0x40,buildId.length);
             ex.put(n,module);
         }
         byte[] rom=new byte[256]; ByteBuffer r=le(rom);
@@ -119,7 +128,16 @@ public final class OriginalNspTest {
         System.arraycopy(hash,0,catalog,0x30,32);
         System.arraycopy(cid,0,catalog,0x50,16);
         c.putInt(0x60,prog.length);catalog[0x65]=1;catalog[0x66]=1;
-        files.put(Keys.hex(cid,0,16)+".nca",prog);
+        if (compressed) {
+            int head = 0x4000, payload = prog.length-head;
+            if (payload <= 0 || payload > head) throw new AssertionError("expected one raw NCZ block");
+            ByteBuffer packed = le(new byte[prog.length+108]);
+            packed.put(prog,0,head).put(ascii("NCZSECTN")).putLong(1);
+            packed.putLong(head).putLong(payload).putLong(1).position(head+80);
+            packed.put(ascii("NCZBLOCK")).put((byte)2).put((byte)1).put((byte)0).put((byte)14);
+            packed.putInt(1).putLong(payload).putInt(payload).put(prog,head,payload);
+            files.put(Keys.hex(cid,0,16)+".ncz",packed.array());
+        } else files.put(Keys.hex(cid,0,16)+".nca",prog);
         files.put(String.format("%032x.cnmt.nca",marker+4096),
                 nca(id,true,pfs(Map.of("manifest.cnmt",catalog)),null));
         return files;
@@ -175,9 +193,20 @@ public final class OriginalNspTest {
             return;
         }
         fails(Extractor.NeedUpdateException.class,()->run(base,null));
+        var original = title(BASE,false,ORIGINAL_ID,11,false);
+        Path originalOut = run(original,null);
+        result(originalOut,11);
+        byte[] originalMain = Files.readAllBytes(originalOut.resolve("exefs/main"));
+        assert Arrays.equals(Arrays.copyOfRange(originalMain,0x40,0x60),ORIGINAL_ID);
+        result(run(original,upd),2);
+        byte[] nearMatch = ORIGINAL_ID.clone();
+        nearMatch[31] = 1;
+        fails(Extractor.NeedUpdateException.class,()->run(title(BASE,false,nearMatch,12,false),null));
+        fails(ExtractException.class,()->run(original,title(PATCH,true,ORIGINAL_ID,13,false)));
         result(run(base,upd),2);
         Map<String,byte[]> patched=title(PATCH,true,true,6,true);
         result(run(base,patched),6);
+        result(run(title(BASE,false,true,19),patched),19);
         Map<String,byte[]> combinedDelta=new LinkedHashMap<>(patched);combinedDelta.putAll(base);
         result(run(combinedDelta,null),6);
         result(run(combined,null),2);

@@ -98,6 +98,78 @@ public final class ImportSelectionTest {
         var update = title(PATCH,true,true,2);
         var a = addon(1,10,65536);
         var b = addon(2,20,65536);
+        var originalV0 = title(BASE,false,ORIGINAL_ID,15,false);
+        try (var scan = scan(Map.of("原版",originalV0,"旧更新",version(title(PATCH,true,false,70),65536)))) {
+            var result = scan.resolve(Map.of());
+            assert result.problem == null && "1.0.0".equals(result.targetDisplayVersion) && result.update == null;
+            assert result.skipped.stream().anyMatch(reason -> reason.contains("仅安装原版 1.0.0"));
+            Path out = Files.createTempDirectory(temp,"fallback-");
+            Extractor.runSelected(result,out.toFile(),PROGRESS);
+            result(out,15);
+        }
+        for (boolean known : new boolean[]{true,false}) {
+            var compressed = title(BASE,false,known ? ORIGINAL_ID : new byte[32],71,false,true);
+            try (var scan = scan(Map.of("压缩本体",compressed))) {
+                var result = scan.resolve(Map.of());
+                assert result.problem == null && "1.0.0".equals(result.targetDisplayVersion);
+                assert result.scratchBytes > 0;
+                try (var files = Files.list(temp)) {
+                    assert files.noneMatch(file -> file.getFileName().toString().startsWith("ncz-"));
+                }
+                Path out = Files.createTempDirectory(temp,"compressed-");
+                if (known) {
+                    Extractor.runSelected(result,out.toFile(),PROGRESS);
+                    result(out,71);
+                } else {
+                    fails(Extractor.NeedUpdateException.class,()->Extractor.runSelected(result,out.toFile(),PROGRESS));
+                }
+            }
+        }
+        var compressedOriginal = title(BASE,false,ORIGINAL_ID,72,false,true);
+        var delta200 = title(PATCH,true,true,73,true);
+        try (var scan = scan(Map.of("压缩本体",compressedOriginal,"差分更新",delta200))) {
+            var result = scan.resolve(Map.of());
+            Path out = Files.createTempDirectory(temp,"compressed-update-");
+            Extractor.runSelected(result,out.toFile(),PROGRESS);
+            result(out,73);
+        }
+        var mislabelled = title(BASE,false,ID,74,false,true);
+        try (var scan = scan(Map.of("压缩本体",mislabelled,"差分更新",delta200))) {
+            var result = scan.resolve(Map.of());
+            Path out = Files.createTempDirectory(temp,"compressed-wrong-base-");
+            fails(ExtractException.class,()->Extractor.runSelected(result,out.toFile(),PROGRESS));
+            assert !Files.exists(out.resolve("engage-dlc.txt"));
+        }
+        try (var scan = scan(Map.of("本体",originalV0,"扩展包一",a,"扩展包二",addon(2,25,0)))) {
+            var result = scan.resolve(Map.of());
+            assert result.problem == null && "1.0.0".equals(result.targetDisplayVersion);
+            assert result.update == null && result.dlc.isEmpty();
+            assert result.skipped.stream().anyMatch(reason -> reason.contains("v65536"));
+            assert result.skipped.stream().anyMatch(reason -> reason.contains("尚未验证"));
+        }
+        try (var scan = scan(Map.of("本体",originalV0,"更新",update,"扩展包",a))) {
+            var result = scan.resolve(Map.of());
+            assert result.problem == null && "2.0.0".equals(result.targetDisplayVersion);
+            assert result.update.source.equals("更新") && result.dlc.size() == 1;
+        }
+        try (var scan = scan(Map.of("未识别本体",base,"扩展包",addon(1,16,0)))) {
+            var result = scan.resolve(Map.of());
+            assert result.problem != null && result.targetDisplayVersion == null && result.dlc.isEmpty();
+        }
+        try (var scan = scan(Map.of("版本不符",version(title(BASE,false,ORIGINAL_ID,17,false),327680)))) {
+            var result = scan.resolve(Map.of());
+            assert result.problem != null && result.targetDisplayVersion == null;
+        }
+        var corruptOriginal = title(BASE,false,ORIGINAL_ID,18,false);
+        byte[] payload = corruptOriginal.values().iterator().next();
+        payload[payload.length-1] ^= 1;
+        try (var scan = scan(Map.of("本体",corruptOriginal))) {
+            var result = scan.resolve(Map.of());
+            var stage = Files.createTempDirectory(temp,"damaged-original-");
+            assert "1.0.0".equals(result.targetDisplayVersion);
+            fails(ExtractException.class,()->Extractor.runSelected(result,stage.toFile(),PROGRESS));
+            assert !Files.exists(stage.resolve("engage-dlc.txt"));
+        }
         var bundle = new LinkedHashMap<>(base);
         bundle.putAll(update); bundle.putAll(a);
         try(var scan = scan(Map.of("bundle",bundle,"standalone",a,"other",title(BASE+0x4000,false,true,8),

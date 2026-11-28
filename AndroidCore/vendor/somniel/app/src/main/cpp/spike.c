@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "debug_log.h"
+#include "engage_version.h"
 #include "guest.h"
 #include "hook.h"
 #include "ipc.h"
@@ -38,6 +39,9 @@ typedef struct SpikeRun {
 } SpikeRun;
 
 static SpikeRun g_run;
+static EngageVersion game_version;
+
+EngageVersion engage_active_version(void) { return game_version; }
 
 static void *guest_thread(void *arg) {
     SpikeRun *r = arg;
@@ -101,27 +105,37 @@ int spike_start(const char *exefs) {
         if (slash) *slash = 0;
         services_set_data_dir(dir);
     }
+    NsoModule layout;
+    snprintf(path, sizeof path, "%s/main", exefs);
+    if (nso_peek_layout(path, &layout) != 0 || (game_version = engage_version_of(layout.build_id)) == ENGAGE_UNKNOWN) {
+        som_log("spike: missing or unsupported installed Engage main");
+        return -1;
+    }
+    som_log("spike: Engage %s", engage_version_name(game_version));
     sc_prepare_start(); /* shaders: translate the whole game in the background while it boots (shader_cache.c) */
     movies_init();      /* movies: index them; on a software-VP9 device, convert them to H.264 in the background (movies.c) */
     som_log("spike: loading from %s", exefs);
     for (size_t i = 0; i < sizeof kOrder / sizeof kOrder[0]; i++) {
-        uint32_t sz;
         /* Atmosphere's exefs replacement: a file in <data>/sd/atmosphere/contents/<title id>/exefs/ wins over the
          * game's own (this is how Cobalt's subsdk9 is installed). Absent folder = plain game. */
         snprintf(path, sizeof path, "%s/sd/atmosphere/contents/0100A6301214E000/exefs/%s", som_data_dir(), kOrder[i]);
-        if (nso_peek_size(path, &sz) == 0) {
+        if (game_version == ENGAGE_2_0_0 && nso_peek_layout(path, &layout) == 0) {
             som_log("spike: %s comes from the SD layout (atmosphere exefs override)", kOrder[i]);
         } else {
             snprintf(path, sizeof path, "%s/%s", exefs, kOrder[i]);
-            if (nso_peek_size(path, &sz) != 0) continue;
+            if (nso_peek_layout(path, &layout) != 0) continue;
         }
         if (nso_load(path, kOrder[i], base, &mods[nmods]) != 0) return -1;
-        som_register_module(kOrder[i], base, sz);
-        base += sz;
+        if (!strcmp(kOrder[i], "main") && engage_version_of(mods[nmods].build_id) != game_version) {
+            som_log("spike: loaded main does not match the installed version");
+            return -1;
+        }
+        som_register_module(kOrder[i], base, mods[nmods].image_size);
+        base += mods[nmods].image_size;
         nmods++;
     }
-    if (nmods == 0 || strcmp(mods[0].name, "rtld") != 0) {
-        som_log("spike: no rtld found");
+    if (nmods < 2 || strcmp(mods[0].name, "rtld") != 0 || strcmp(mods[1].name, "main") != 0) {
+        som_log("spike: rtld or main missing");
         return -1;
     }
 
@@ -148,14 +162,14 @@ int spike_start(const char *exefs) {
     hooks_movie_register();
     hooks_swkbd_register();
     hooks_install(mods, nmods, isl, 2);
-    {
+    if (game_version == ENGAGE_2_0_0) {
         char pp[600];
         snprintf(pp, sizeof pp, "%s/probes.txt", som_data_dir());
         probes_install(mods, nmods, isl, 2, pp);
+        game_patches_apply(mods, nmods, isl, 2);
+        dsmod_apply_plan(mods, nmods, island_b + ISLAND_SZ + 0x100000);
+        cobalt_emulator_patch(mods, nmods);
     }
-    game_patches_apply(mods, nmods, isl, 2);
-    dsmod_apply_plan(mods, nmods, island_b + ISLAND_SZ + 0x100000); /* dual-screen companion (dsmod.cpp): plan before the text is sealed */
-    cobalt_emulator_patch(mods, nmods);
     island_seal(&isl[0]);
     island_seal(&isl[1]);
 
@@ -208,7 +222,7 @@ int spike_start(const char *exefs) {
         return -1;
     }
     pthread_detach(t);
-    dsmod_start();
+    if (game_version == ENGAGE_2_0_0) dsmod_start();
     return 0;
 }
 

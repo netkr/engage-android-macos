@@ -12,6 +12,7 @@
 
 #include "debug_log.h"
 #include "dlc_manifest.h"
+#include "engage_version.h"
 #include "hook.h"
 #include "thread.h"
 
@@ -94,7 +95,8 @@ static void oe_display_version(GuestCtx *c) {
     char *out = arg_p(c, 0);
     if (out) {
         memset(out, 0, 16);
-        memcpy(out, "2.0.0", 5);
+        const char *version = engage_version_name(engage_active_version());
+        memcpy(out, version, strlen(version));
     }
 }
 

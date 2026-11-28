@@ -10,19 +10,18 @@ public final class ImportSelection {
         public final String source, token;
         public final long titleId, version;
         public final int dlcIndex;
-        final long required;
-        final boolean supported;
+        final long required, programVersion;
         final List<NspCatalog.Content> contents;
 
         Candidate(String source, long titleId, long version, int index, long required,
-                  List<NspCatalog.Content> contents, boolean supported) {
+                  List<NspCatalog.Content> contents, long programVersion) {
             this.source = source;
             this.titleId = titleId;
             this.version = version;
             this.dlcIndex = index;
             this.required = required;
             this.contents = Collections.unmodifiableList(contents);
-            this.supported = supported;
+            this.programVersion = programVersion;
             List<String> identities = new ArrayList<>();
             for (NspCatalog.Content file : contents) identities.add(file.id + "/" + file.hash + "/" + file.size);
             Collections.sort(identities);
@@ -58,6 +57,9 @@ public final class ImportSelection {
     public final Map<String,List<Candidate>> conflicts;
     public final List<String> skipped;
     public final String problem;
+    public final String targetDisplayVersion;
+    final long targetVersion;
+    final boolean baseIncludesSelectedUpdate;
     /** Additional uncompressed inputs needed by the chosen archives, excluding installed output. */
     public final long scratchBytes;
 
@@ -74,20 +76,34 @@ public final class ImportSelection {
         }
         base = choose("本体",bases,choices,ambiguous);
         List<Candidate> compatible = new ArrayList<>();
+        boolean includedUpdate = false;
         for (Candidate patch : patches) {
-            if (!patch.supported) reasons.add(patch.source + "：更新主程序版本不匹配");
+            if (patch.programVersion != NspCatalog.HOST_VERSION) reasons.add(patch.source + "：更新主程序版本不匹配");
+            else if (base != null && base.programVersion == NspCatalog.HOST_VERSION) {
+                reasons.add(patch.source + "：本体已包含 2.0.0，无需再次应用更新");
+                includedUpdate = true;
+            }
             else if (base != null && patch.version < base.version) reasons.add(patch.source + "：更新低于本体版本");
             else compatible.add(patch);
         }
+        baseIncludesSelectedUpdate = includedUpdate;
         update = choose("更新",newest(compatible,reasons),choices,ambiguous);
-        long target = update != null ? update.version : base != null && base.supported
-                ? Math.max(NspCatalog.HOST_VERSION,base.version) : 0;
+        Candidate target = update != null ? update : base;
+        targetVersion = target == null || base == null || !ambiguous.isEmpty()
+                ? NspCatalog.UNKNOWN_VERSION : target.programVersion;
+        targetDisplayVersion = targetVersion == NspCatalog.BASE_VERSION ? "1.0.0"
+                : targetVersion == NspCatalog.HOST_VERSION ? "2.0.0" : null;
+        if (targetVersion == NspCatalog.BASE_VERSION && !patches.isEmpty())
+            reasons.add("所选更新不受支持，本次仅安装原版 1.0.0。要升级可补选 2.0.0 更新。");
         List<Candidate> selected = new ArrayList<>();
         for (int index = 1; index <= 2; index++) {
             List<Candidate> eligible = new ArrayList<>();
             for (Candidate addon : addons) {
                 if (addon.dlcIndex != index) continue;
-                if (addon.required > target) reasons.add(addon.source + "：需要更高版本的游戏");
+                if (targetVersion == NspCatalog.UNKNOWN_VERSION) reasons.add(addon.source + "：游戏版本尚未确定");
+                else if (addon.required > targetVersion) reasons.add(addon.source + "：需要更高版本的游戏（v" + addon.required + "）");
+                else if (targetVersion == NspCatalog.BASE_VERSION)
+                    reasons.add(addon.source + "：清单未要求更新，此 DLC 在 1.0.0 的游戏内支持尚未验证");
                 else eligible.add(addon);
             }
             Candidate addon = choose("DLC " + index,newest(eligible,reasons),choices,ambiguous);
@@ -98,16 +114,22 @@ public final class ImportSelection {
         skipped = Collections.unmodifiableList(reasons);
         if (!ambiguous.isEmpty()) problem = "请选择有冲突的内容来源。";
         else if (base == null) problem = "缺少《火焰纹章 Engage》本体，请补选本体文件。";
-        else if (update == null && !base.supported) problem = "检测到本体（v" + base.version + "），请补选 Engage 2.0.0 更新。";
+        else if (update == null && base.programVersion == NspCatalog.UNKNOWN_VERSION)
+            problem = "未识别本体（v" + base.version + "）的主程序版本，请补选 Engage 2.0.0 更新。";
         else problem = null;
+        scratchBytes = remainingScratchBytes();
+    }
+
+    long remainingScratchBytes() {
         long scratch = compressedSize(base) + compressedSize(update);
         for (Candidate addon : dlc) scratch += compressedSize(addon);
-        scratchBytes = scratch;
+        return scratch;
     }
 
     private static long compressedSize(Candidate item) {
         long size = 0;
-        if (item != null) for (NspCatalog.Content content : item.contents) if (content.compressed) size += content.size;
+        if (item != null) for (NspCatalog.Content content : item.contents)
+            if (content.raw instanceof NczSource) size += ((NczSource)content.raw).remainingScratchBytes();
         return size;
     }
 

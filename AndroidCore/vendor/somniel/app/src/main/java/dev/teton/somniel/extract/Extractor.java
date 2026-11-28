@@ -7,7 +7,6 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 
 /** Extracts the player's own compatible Engage NSP into a fresh game directory. */
 public final class Extractor {
@@ -19,12 +18,13 @@ public final class Extractor {
     /** An original base game is present, but lacks the executable supported by this host. */
     public static final class NeedUpdateException extends ExtractException {
         public NeedUpdateException() {
-            super("已检测到旧版 Engage 本体，请补选自己的 2.0.0 更新文件。");
+            super("未识别此本体的主程序版本，请补选自己的 2.0.0 更新文件。");
         }
     }
 
     private static final String[] MODULES = {"main", "main.npdm", "rtld", "sdk", "subsdk0"};
-    private static final byte[] MAIN_BUILD = Keys.fromHex("8c08b9719e085f91847b5e0f935d948800000000000000000000000000000000");
+    private static final byte[] MAIN_200 = Keys.fromHex("8c08b9719e085f91847b5e0f935d948800000000000000000000000000000000");
+    private static final byte[] MAIN_100 = Keys.fromHex("e7e1382d5eb931b0d4bda894b707ac9200000000000000000000000000000000");
 
     private Extractor() {}
 
@@ -76,9 +76,9 @@ public final class Extractor {
                         || (item.source.equals("本体") && item.titleId == NspCatalog.PATCH_ID));
             }
             ImportSelection selected = scan.resolve(Collections.emptyMap());
-            if (optionalUpdate != null && selected.update == null && selected.conflicts.isEmpty())
+            if (optionalUpdate != null && selected.update == null && !selected.baseIncludesSelectedUpdate && selected.conflicts.isEmpty())
                 throw new ExtractException("所选的更新文件没有兼容的 Engage 2.0.0 更新内容。");
-            if (selected.base != null && selected.update == null && !selected.base.supported
+            if (selected.base != null && selected.update == null && selected.base.programVersion == NspCatalog.UNKNOWN_VERSION
                     && selected.conflicts.isEmpty() && optionalUpdate == null) throw new NeedUpdateException();
             runSelected(selected,out,p);
         }
@@ -124,12 +124,13 @@ public final class Extractor {
         return NspCatalog.partition(program,ex);
     }
 
-    static boolean hasSupportedBuild(Nca program) throws IOException {
-        return hasSupportedBuild(programFiles(program));
+    static long programVersion(Nca program) throws IOException {
+        return programVersion(programFiles(program));
     }
 
-    private static boolean hasSupportedBuild(Pfs0 modules) throws IOException {
+    private static long programVersion(Pfs0 modules) throws IOException {
         byte[] header = new byte[0x100];
+        long version = NspCatalog.UNKNOWN_VERSION;
         for (String name : MODULES) {
             Pfs0.Entry entry = modules.named(name);
             int need = name.equals("main.npdm") ? 0x80 : header.length;
@@ -139,10 +140,13 @@ public final class Extractor {
             String magic = name.equals("main.npdm") ? "META" : "NSO0";
             for (int i = 0; i < 4; i++)
                 if (header[i] != magic.charAt(i)) throw new ExtractException("游戏程序文件格式无效：" + name);
-            if (name.equals("main") && !Arrays.equals(Arrays.copyOfRange(header, 0x40, 0x60), MAIN_BUILD))
-                return false;
+            if (name.equals("main")) {
+                byte[] id = Arrays.copyOfRange(header, 0x40, 0x60);
+                if (Arrays.equals(id, MAIN_100)) version = NspCatalog.BASE_VERSION;
+                else if (Arrays.equals(id, MAIN_200)) version = NspCatalog.HOST_VERSION;
+            }
         }
-        return true;
+        return version;
     }
 
     /** Verifies and extracts into the caller's empty staging directory. */
@@ -151,28 +155,31 @@ public final class Extractor {
         String[] present = out.list();
         if (present == null || present.length != 0) throw new ExtractException("导入需要空的临时目录。");
         checkCancelled(p);
-        Nca game = selection.base.contents.get(0).nca;
-        Nca update = selection.update == null ? null : selection.update.contents.get(0).nca;
-        Nca target = update == null ? game : update;
-        Nca.Section ex = target.sections[0], romInfo = romSection(target);
+        NspCatalog.Content baseContent = selection.base.contents.get(0);
+        NspCatalog.Content updateContent = selection.update == null ? null : selection.update.contents.get(0);
+        Nca preview = updateContent == null ? baseContent.nca : updateContent.nca;
+        Nca.Section ex = preview.sections[0], romInfo = romSection(preview);
         if (ex == null || romInfo == null) throw new ExtractException("缺少游戏主程序或资源。");
         long romBytes = Nca.ivfcData(romInfo)[1];
         if (romBytes < 0x50 || romBytes > (64L << 30)) throw new ExtractException("RomFS 数据大小无效。");
-        long need = selection.scratchBytes + romBytes + (ex.end - ex.start) + (512L << 20);
+        long need = selection.remainingScratchBytes() + romBytes + (ex.end - ex.start) + (512L << 20);
         for (ImportSelection.Candidate addon : selection.dlc)
             for (NspCatalog.Content content : addon.contents) need += content.size;
         if (out.getUsableSpace() < need)
             throw new ExtractException(String.format(Locale.ROOT,"手机空间不足，导入至少需要 %.1f GB 可用空间。",need/1e9));
-        byte[] buffer = new byte[2 << 20];
-        Map<Source,List<byte[]>> hashes = new IdentityHashMap<>();
-        if (selection.update != null) verifyHash(selection.update.contents.get(0),"更新",buffer,hashes,p);
+        byte[] buffer = new byte[VerifiedSource.BLOCK_SIZE];
+        Nca update = updateContent == null ? null : verifyContent(updateContent,"更新",buffer,p);
+        Nca target = update == null ? verifyContent(baseContent,"本体",buffer,p) : update;
         p.update("正在验证主程序与资源",0,0);
         Pfs0 modules = programFiles(target);
-        if (!hasSupportedBuild(modules)) {
+        if (programVersion(modules) != selection.targetVersion) {
             if (update == null) throw new NeedUpdateException();
             throw new ExtractException("更新的主程序与 Engage 2.0.0 不匹配，请重新选择更新文件。");
         }
-        verifyHash(selection.base.contents.get(0),"本体",buffer,hashes,p);
+        Nca game = update == null ? target : verifyContent(baseContent,"本体",buffer,p);
+        if (update != null && selection.base.contents.get(0).compressed && selection.base.programVersion == NspCatalog.BASE_VERSION
+                && programVersion(game) != NspCatalog.BASE_VERSION)
+            throw new ExtractException("压缩本体的主程序与原版 1.0.0 不匹配，无法用作差分更新的基础。");
         Nca.Section baseRom = romSection(game), rom = romSection(target);
         if (baseRom == null || baseRom.encType == 4 || rom == null)
             throw new ExtractException("游戏文件缺少完整的本体 RomFS 数据。");
@@ -202,11 +209,11 @@ public final class Extractor {
             int part = 0;
             boolean marker = false;
             for (NspCatalog.Content content : addon.contents) {
-                verifyHash(content,"DLC " + addon.dlcIndex,buffer,hashes,p);
-                Nca.Section data = romSection(content.nca);
+                Nca checked = verifyContent(content,"DLC " + addon.dlcIndex,buffer,p);
+                Nca.Section data = romSection(checked);
                 if (data == null) throw new ExtractException("DLC 缺少 RomFS 资源。");
                 long[] bounds = Nca.ivfcData(data);
-                Source dlcImage = NspCatalog.slice(content.nca.open(data),bounds[0],bounds[1]);
+                Source dlcImage = NspCatalog.slice(checked.open(data),bounds[0],bounds[1]);
                 marker |= hasDlcMarker(dlcImage,addon.dlcIndex);
                 File path = new File(out,"dlc-" + addon.dlcIndex + "-" + (++part) + ".romfs");
                 copy(dlcImage,path,buffer,0,dlcImage.size(),p);
@@ -243,49 +250,43 @@ public final class Extractor {
         return false;
     }
 
-    private static void verifyHash(NspCatalog.Content content, String label, byte[] buffer,
-                                   Map<Source,List<byte[]>> hashes, Progress p) throws IOException {
-        List<byte[]> digests = hashes.get(content.raw);
-        if (digests == null) {
-            digests = new ArrayList<>(2);
-            String stage = (content.compressed ? "正在解压并校验" : "正在校验") + label;
-            p.update(stage,0,content.size);
-            if (content.raw instanceof NczSource) {
-                digests.add(((NczSource)content.raw).digest(p::cancelled,done -> p.update(stage,done,content.size)));
-            } else {
-                MessageDigest direct = sha256();
-                MessageDigest card = content.cardMediaBlock == null ? null : sha256();
-                for (long pos = 0; pos < content.size;) {
-                    checkCancelled(p);
-                    int length = (int)Math.min(content.size-pos,buffer.length);
-                    content.raw.readFully(pos,buffer,0,length);
-                    direct.update(buffer,0,length);
-                    if (card != null && pos == 0 && !Arrays.equals(Arrays.copyOfRange(buffer,0x200,0x210),content.scanMediaBlock))
-                        card = null; // An in-place edit since preview cannot qualify for the one-field conversion.
-                    if (card != null && pos == 0) {
-                        card.update(buffer,0,0x200);
-                        card.update(content.cardMediaBlock);
-                        card.update(buffer,0x210,length-0x210);
-                    } else if (card != null) {
-                        card.update(buffer,0,length);
-                    }
-                    pos += length;
-                    p.update(stage,pos,content.size);
-                }
-                digests.add(direct.digest());
-                if (card != null) digests.add(card.digest());
-            }
-            hashes.put(content.raw,digests);
-        }
+    private static Nca verifyContent(NspCatalog.Content content, String label, byte[] buffer, Progress p)
+            throws IOException {
+        String stage = (content.compressed ? "正在解压并校验" : "正在校验") + label;
         byte[] expected = Keys.fromHex(content.hash);
-        if (Arrays.equals(digests.get(0),expected)) return;
-        if (content.cardMediaBlock != null && digests.size() == 2 && Arrays.equals(digests.get(1),expected)) return;
-        throw new ExtractException(label + " 的 SHA-256 与清单不符。");
-    }
+        p.update(stage,0,content.size);
+        if (content.raw instanceof NczSource) {
+            NczSource ncz = (NczSource)content.raw;
+            byte[] digest = ncz.digest(p::cancelled,done -> p.update(stage,done,content.size));
+            if (!Arrays.equals(digest,expected)) throw new ExtractException(label + " 的 SHA-256 与清单不符。");
+            return content.openVerified(ncz);
+        }
 
-    private static MessageDigest sha256() {
-        try { return MessageDigest.getInstance("SHA-256"); }
-        catch (NoSuchAlgorithmException ex) { throw new AssertionError(ex); }
+        MessageDigest direct = VerifiedSource.sha256(), block = VerifiedSource.sha256();
+        MessageDigest card = content.cardMediaBlock == null ? null : VerifiedSource.sha256();
+        byte[][] hashes = new byte[(int)((content.size + buffer.length - 1) / buffer.length)][];
+        for (long pos = 0; pos < content.size;) {
+            checkCancelled(p);
+            int length = (int)Math.min(content.size-pos,buffer.length);
+            content.raw.readFully(pos,buffer,0,length);
+            direct.update(buffer,0,length);
+            block.update(buffer,0,length);
+            hashes[(int)(pos / buffer.length)] = block.digest();
+            if (card != null && pos == 0 && !Arrays.equals(Arrays.copyOfRange(buffer,0x200,0x210),content.scanMediaBlock))
+                card = null; // An in-place edit since preview cannot qualify for the one-field conversion.
+            if (card != null && pos == 0) {
+                card.update(buffer,0,0x200);
+                card.update(content.cardMediaBlock);
+                card.update(buffer,0x210,length-0x210);
+            } else if (card != null) {
+                card.update(buffer,0,length);
+            }
+            pos += length;
+            p.update(stage,pos,content.size);
+        }
+        if (!Arrays.equals(direct.digest(),expected) && (card == null || !Arrays.equals(card.digest(),expected)))
+            throw new ExtractException(label + " 的 SHA-256 与清单不符。");
+        return content.openVerified(new VerifiedSource(content.raw,content.size,hashes));
     }
 
     static boolean hasRomLayout(Nca nca, boolean allowDelta) {
