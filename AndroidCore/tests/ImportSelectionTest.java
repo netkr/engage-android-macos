@@ -54,6 +54,25 @@ public final class ImportSelectionTest {
         return packageFiles;
     }
 
+    /** A card-to-NSP conversion writes distributionType 0 into the header but keeps the card CNMT. */
+    static Map<String,byte[]> convertedBase() throws Exception {
+        var files = title(BASE,false,false,67);
+        var program = files.entrySet().iterator().next();
+        byte[] download = program.getValue(), card = download.clone();
+        for (int i=0;i<6;i++) Crypto.xtsDecrypt(HEADER,i,card,i*512,512);
+        card[0x204] = 1;
+        encryptHeader(card);
+        byte[] expected = MessageDigest.getInstance("SHA-256").digest(card);
+        files.remove(program.getKey());
+        byte[] meta = files.values().iterator().next();
+        Pfs0 fs = new Pfs0(new Source.Slice(bytes(meta),3072,meta.length-3072));
+        int hashes = 3072+(int)fs.entries.get(0).offset+0x30;
+        System.arraycopy(expected,0,meta,hashes,32);
+        System.arraycopy(expected,0,meta,hashes+32,16);
+        files.put(Keys.hex(expected,0,16)+".nca",download);
+        return files;
+    }
+
     static Map<String,byte[]> requireExternalTicket(Map<String,byte[]> packageFiles) throws Exception {
         byte[] program = packageFiles.values().iterator().next(), rights = new byte[16], ticket = new byte[704];
         Arrays.fill(rights,(byte)0x21);
@@ -125,6 +144,20 @@ public final class ImportSelectionTest {
         try (var scan = scan(Map.of("base",base,"valid",update,"missingRomFS",noResources))) {
             var result = scan.resolve(Map.of());
             assert result.problem == null && result.update.source.equals("valid");
+        }
+        var converted = convertedBase();
+        try(var scan = scan(Map.of("converted",converted,"update",update))) {
+            var stage = Files.createTempDirectory(temp,"converted-");
+            Extractor.runSelected(scan.resolve(Map.of()),stage.toFile(),PROGRESS);
+            assert Files.isRegularFile(stage.resolve("romfs.bin"));
+        }
+        for (var entry : converted.entrySet()) if (!entry.getKey().endsWith(".cnmt.nca")) {
+            byte[] changed = entry.getValue();
+            changed[changed.length-1] ^= 1;
+        }
+        try(var scan = scan(Map.of("converted",converted,"update",update))) {
+            var stage = Files.createTempDirectory(temp,"bad-conversion-");
+            fails(IOException.class,()->Extractor.runSelected(scan.resolve(Map.of()),stage.toFile(),PROGRESS));
         }
         var protectedBase = title(BASE,false,true,33);
         var tickets = requireExternalTicket(protectedBase);

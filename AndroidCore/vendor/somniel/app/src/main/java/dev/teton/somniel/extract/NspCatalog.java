@@ -23,8 +23,10 @@ final class NspCatalog {
         final Nca nca;
         final long size;
         final boolean compressed;
+        final byte[] cardMediaBlock;
 
-        Content(GameContainer.Entry entry, Source raw, Nca nca, String hash, String id) {
+        Content(GameContainer.Entry entry, Source raw, Nca nca, String hash, String id, byte[] cardMediaBlock) {
+            this.cardMediaBlock = cardMediaBlock;
             this.hash = hash;
             this.id = id;
             this.raw = raw;
@@ -111,7 +113,15 @@ final class NspCatalog {
             if (index != 0 ? (nca.contentType != 4 && nca.contentType != 5) || nca.programId != id
                     : nca.contentType != Nca.TYPE_PROGRAM || (nca.programId != BASE_ID && !(patch && nca.programId == PATCH_ID)))
                 throw new ExtractException("数据的类型或游戏标识与清单不符。");
-            contents.add(new Content(entry,raw,nca,Keys.hex(record,0,32),contentId));
+            byte[] cardMediaBlock = null;
+            if (base && !entry.compressed && !nca.hasRights && nca.hdr[0x204] == 0) {
+                // Some card-to-NSP conversions change only distributionType from game card (1) to download (0).
+                // Reconstruct that one encrypted block in memory so the original CNMT can prove equivalence.
+                byte[] block = Arrays.copyOfRange(nca.hdr,0x200,0x210);
+                block[4] = 1;
+                cardMediaBlock = Crypto.xtsEncryptFirstBlock(keys.need("header_key"),1,block);
+            }
+            contents.add(new Content(entry,raw,nca,Keys.hex(record,0,32),contentId,cardMediaBlock));
         }
         if (contents.isEmpty() || (index == 0 && contents.size() != 1))
             throw new ExtractException("清单中的主程序或 DLC 数据无效。");

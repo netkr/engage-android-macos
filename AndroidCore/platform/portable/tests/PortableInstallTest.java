@@ -15,7 +15,7 @@ public class PortableInstallTest {
         Files.write(dir.resolve("romfs.bin"), new byte[]{2});
     }
     public static void main(String[] args) throws Exception {
-        Path root = Files.createTempDirectory(Path.of(args[0]), "publish");
+        Path root = Files.createTempDirectory(Path.of(args[0]), "publish").toFile().getCanonicalFile().toPath();
         Path home = Files.createDirectory(root.resolve("internal"));
         Path save = Files.createDirectories(home.resolve("save/user")).resolve("Manual0");
         Files.writeString(save, "original");

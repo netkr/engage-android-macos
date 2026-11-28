@@ -164,7 +164,7 @@ public final class Extractor {
         if (out.getUsableSpace() < need)
             throw new ExtractException(String.format(Locale.ROOT,"手机空间不足，导入至少需要 %.1f GB 可用空间。",need/1e9));
         byte[] buffer = new byte[2 << 20];
-        Map<Source,byte[]> hashes = new IdentityHashMap<>();
+        Map<Source,List<byte[]>> hashes = new IdentityHashMap<>();
         if (selection.update != null) verifyHash(selection.update.contents.get(0),"更新",buffer,hashes,p);
         p.update("正在验证主程序与资源",0,0);
         Pfs0 modules = programFiles(target);
@@ -244,30 +244,46 @@ public final class Extractor {
     }
 
     private static void verifyHash(NspCatalog.Content content, String label, byte[] buffer,
-                                   Map<Source,byte[]> hashes, Progress p) throws IOException {
-        byte[] digest = hashes.get(content.raw);
-        if (digest == null) {
+                                   Map<Source,List<byte[]>> hashes, Progress p) throws IOException {
+        List<byte[]> digests = hashes.get(content.raw);
+        if (digests == null) {
+            digests = new ArrayList<>(2);
             String stage = (content.compressed ? "正在解压并校验" : "正在校验") + label;
             p.update(stage,0,content.size);
             if (content.raw instanceof NczSource) {
-                digest = ((NczSource)content.raw).digest(p::cancelled,done -> p.update(stage,done,content.size));
+                digests.add(((NczSource)content.raw).digest(p::cancelled,done -> p.update(stage,done,content.size)));
             } else {
-                MessageDigest sha;
-                try { sha = MessageDigest.getInstance("SHA-256"); }
-                catch (NoSuchAlgorithmException ex) { throw new AssertionError(ex); }
+                MessageDigest direct = sha256();
+                MessageDigest card = content.cardMediaBlock == null ? null : sha256();
                 for (long pos = 0; pos < content.size;) {
                     checkCancelled(p);
                     int length = (int)Math.min(content.size-pos,buffer.length);
                     content.raw.readFully(pos,buffer,0,length);
-                    sha.update(buffer,0,length);
+                    direct.update(buffer,0,length);
+                    if (card != null && pos == 0) {
+                        card.update(buffer,0,0x200);
+                        card.update(content.cardMediaBlock);
+                        card.update(buffer,0x210,length-0x210);
+                    } else if (card != null) {
+                        card.update(buffer,0,length);
+                    }
                     pos += length;
                     p.update(stage,pos,content.size);
                 }
-                digest = sha.digest();
+                digests.add(direct.digest());
+                if (card != null) digests.add(card.digest());
             }
-            hashes.put(content.raw,digest);
+            hashes.put(content.raw,digests);
         }
-        if (!Arrays.equals(digest,Keys.fromHex(content.hash))) throw new ExtractException(label + " 的 SHA-256 与清单不符。");
+        byte[] expected = Keys.fromHex(content.hash);
+        if (Arrays.equals(digests.get(0),expected)) return;
+        if (content.cardMediaBlock != null && digests.size() == 2 && Arrays.equals(digests.get(1),expected)) return;
+        throw new ExtractException(label + " 的 SHA-256 与清单不符。");
+    }
+
+    private static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException ex) { throw new AssertionError(ex); }
     }
 
     static boolean hasRomLayout(Nca nca, boolean allowDelta) {

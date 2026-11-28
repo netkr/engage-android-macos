@@ -1,6 +1,7 @@
 package dev.teton.somniel.extract;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 
 import javax.crypto.Cipher;
@@ -19,6 +20,22 @@ final class Crypto {
         } catch (GeneralSecurityException e) {
             throw new IOException("AES failed: " + e.getMessage(), e);
         }
+    }
+
+    /** AES-XTS encryption for the first 16-byte block of an NCA header sector. */
+    static byte[] xtsEncryptFirstBlock(byte[] key, int sector, byte[] plain) throws IOException {
+        try {
+            Cipher aes = Cipher.getInstance("AES/ECB/NoPadding");
+            aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(key,16,16,"AES"));
+            byte[] seed = new byte[16];
+            ByteBuffer.wrap(seed).putLong(8,sector);
+            byte[] tweak = aes.doFinal(seed), block = plain.clone();
+            for (int i = 0; i < 16; i++) block[i] ^= tweak[i];
+            aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(key,0,16,"AES"));
+            block = aes.doFinal(block);
+            for (int i = 0; i < 16; i++) block[i] ^= tweak[i];
+            return block;
+        } catch (GeneralSecurityException e) { throw new IOException("AES-XTS failed",e); }
     }
 
     /** AES-XTS decrypt of one sector in place. Nintendo's tweak is the sector number big-endian; key = data key + tweak key. */
