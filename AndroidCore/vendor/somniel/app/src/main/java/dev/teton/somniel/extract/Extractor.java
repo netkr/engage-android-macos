@@ -260,6 +260,8 @@ public final class Extractor {
                     int length = (int)Math.min(content.size-pos,buffer.length);
                     content.raw.readFully(pos,buffer,0,length);
                     direct.update(buffer,0,length);
+                    if (card != null && pos == 0 && !Arrays.equals(Arrays.copyOfRange(buffer,0x200,0x210),content.scanMediaBlock))
+                        card = null; // An in-place edit since preview cannot qualify for the one-field conversion.
                     if (card != null && pos == 0) {
                         card.update(buffer,0,0x200);
                         card.update(content.cardMediaBlock);

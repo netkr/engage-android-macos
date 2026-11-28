@@ -151,6 +151,17 @@ public final class ImportSelectionTest {
             Extractor.runSelected(scan.resolve(Map.of()),stage.toFile(),PROGRESS);
             assert Files.isRegularFile(stage.resolve("romfs.bin"));
         }
+        byte[] mutable = pfs(converted);
+        Pfs0 packaged = new Pfs0(bytes(mutable));
+        String archive = converted.keySet().stream().filter(name -> !name.endsWith(".cnmt.nca")).findFirst().orElseThrow();
+        try (var scan = Extractor.scan(Map.of("base",bytes(mutable),"update",bytes(pfs(update))),
+                new InputStream[]{new ByteArrayInputStream(ascii(fakeKeys()))},temp.toFile(),PROGRESS)) {
+            var result = scan.resolve(Map.of());
+            assert result.problem == null;
+            mutable[(int)packaged.named(archive).offset + 0x20a] ^= 1;
+            var stage = Files.createTempDirectory(temp,"changed-after-preview-");
+            fails(IOException.class,()->Extractor.runSelected(result,stage.toFile(),PROGRESS));
+        }
         for (var entry : converted.entrySet()) if (!entry.getKey().endsWith(".cnmt.nca")) {
             byte[] changed = entry.getValue();
             changed[changed.length-1] ^= 1;
