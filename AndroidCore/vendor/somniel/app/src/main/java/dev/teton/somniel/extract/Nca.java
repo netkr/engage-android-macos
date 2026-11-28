@@ -44,7 +44,8 @@ final class Nca {
         ByteBuffer b = ByteBuffer.wrap(sector).order(ByteOrder.LITTLE_ENDIAN);
         if (b.getInt(0) != 0x3341434e) throw new ExtractException("无法读取 NCA3 文件头，请检查 NSP 文件及密钥。");
         long id = b.getLong(0x10);
-        return sector[5] == 1 && (id == NspCatalog.BASE_ID || id == NspCatalog.PATCH_ID);
+        return sector[5] == 1 && (id == NspCatalog.BASE_ID || id == NspCatalog.PATCH_ID ||
+                id == NspCatalog.DLC_ID + 1 || id == NspCatalog.DLC_ID + 2);
     }
 
     Nca(Source src, Keys keys, TitleKeys titleKeys) throws IOException {

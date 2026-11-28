@@ -109,11 +109,14 @@ public final class OriginalNspTest {
         byte[] rom=new byte[256]; ByteBuffer r=le(rom);
         r.putLong(0x50).putLong(80).putLong(4).putLong(84).putLong(24).putLong(108).putLong(4).putLong(112).putLong(32).putLong(144);
         rom[255]=(byte)marker;
-        byte[] prog=nca(id,false,pfs(ex),rom), cid=new byte[16];cid[0]=(byte)marker;
+        byte[] prog=nca(id,false,pfs(ex),rom);
         if(bktr)prog=delta(prog);
+        byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(prog);
+        byte[] cid=Arrays.copyOf(hash,16);
         byte[] catalog=new byte[0x20+0x10+0x38+32]; ByteBuffer c=le(catalog);
         c.putLong(0,id).putInt(8,patch?393216:0);catalog[12]=(byte)(patch?0x81:0x80);
         c.putShort(14,(short)16).putShort(16,(short)1).putLong(0x20,patch?BASE:id+0x800);
+        System.arraycopy(hash,0,catalog,0x30,32);
         System.arraycopy(cid,0,catalog,0x50,16);
         c.putInt(0x60,prog.length);catalog[0x65]=1;catalog[0x66]=1;
         files.put(Keys.hex(cid,0,16)+".nca",prog);
@@ -152,6 +155,7 @@ public final class OriginalNspTest {
         throw new AssertionError("expected "+type.getSimpleName());
     }
     static void result(Path out,int marker)throws Exception{
+        if (!Files.readString(out.resolve("engage-dlc.txt")).equals("engage-dlc-v1\n")) throw new AssertionError("wrong empty DLC manifest");
         byte[] rom=Files.readAllBytes(out.resolve("romfs.bin"));
         if(rom[255]!=(byte)marker||!Files.isRegularFile(out.resolve("exefs/sdk")))throw new AssertionError("wrong NCA selected");
     }
@@ -185,6 +189,10 @@ public final class OriginalNspTest {
         fails(ExtractException.class,()->run(upd,null));
         fails(ExtractException.class,()->run(title(BASE+0x2000,false,true,4),null));
         fails(ExtractException.class,()->run(base,title(PATCH,true,false,5)));
+        // The legacy explicit update picker must honor its selected file, even for a bootable base.
+        fails(ExtractException.class,()->run(title(BASE,false,true,3),title(PATCH,true,false,5)));
+        result(run(combined,title(PATCH,true,true,7)),7);
+        fails(ExtractException.class,()->run(upd,combined));
         byte[] malformed=pfs(base);le(malformed).putLong(16,Long.MAX_VALUE);
         fails(IOException.class,()->runRaw(malformed,null));
         fails(IOException.class,()->run(Map.of("../escape",new byte[2]),null));

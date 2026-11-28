@@ -33,11 +33,17 @@ public class PortableInstallTest {
         });
         assert Files.readString(home.resolve("game_dir")).trim().equals(home.resolve("portable-game").toString());
         assert Files.exists(home.resolve("spike.on"));
+        assert Files.isRegularFile(home.resolve("portable-game/.engage-import-v2"));
         Files.delete(home.resolve("spike.on"));
         Files.delete(home.resolve("game_dir")); // killed between complete directory rename and pointer publication
         PortableInstall.recover(home.toFile());
         assert Files.readString(home.resolve("game_dir")).trim().equals(home.resolve("portable-game").toString());
         assert Files.exists(home.resolve("spike.on"));
+        Files.move(home.resolve("portable-game/.engage-import-v2"),
+                home.resolve("portable-game/.engagepack-v1-complete"));
+        Files.delete(home.resolve("game_dir"));
+        PortableInstall.recover(home.toFile());
+        assert Files.readString(home.resolve("game_dir")).trim().equals(home.resolve("portable-game").toString());
         Path legacy = root.resolve("sdcard");
         game(legacy);
         Files.writeString(home.resolve("game_dir"), legacy.toString());
@@ -83,6 +89,38 @@ public class PortableInstallTest {
         worker.join(10_000);
         assert !worker.isAlive() && failed.get() == null : failed.get();
         assert Files.isRegularFile(busy.resolve("portable-game/romfs.bin"));
-        System.out.println("PASS: cancellation, stale staging, commit, interrupted publication, SD and internal games, save, occupied destination and concurrent imports");
+        Path first = Path.of(Files.readString(home.resolve("game_dir")).trim());
+        try {
+            PortableInstall.replace(home.toFile(), dir -> {
+                game(dir.toPath());
+                throw new IOException("cancelled");
+            });
+            throw new AssertionError("failed replacement was accepted");
+        } catch (IOException expected) { assert expected.getMessage().equals("cancelled"); }
+        assert Path.of(Files.readString(home.resolve("game_dir")).trim()).equals(first);
+        PortableInstall.replace(home.toFile(), dir -> {
+            game(dir.toPath());
+            Files.writeString(dir.toPath().resolve("engage-dlc.txt"), "engage-dlc-v1\n2\n");
+        });
+        Path replacement = Path.of(Files.readString(home.resolve("game_dir")).trim());
+        assert !replacement.equals(first) && Files.exists(first.resolve("romfs.bin"));
+        assert Files.readString(replacement.resolve("engage-dlc.txt")).equals("engage-dlc-v1\n2\n");
+        PortableInstall.recover(home.toFile());
+        PortableInstall.replace(home.toFile(), dir -> game(dir.toPath()));
+        Path selectedAfterRetry = Path.of(Files.readString(home.resolve("game_dir")).trim());
+        assert !selectedAfterRetry.equals(replacement);
+        PortableInstall.recover(home.toFile());
+        assert Files.isRegularFile(selectedAfterRetry.resolve("exefs/main"));
+        assert !Files.exists(replacement);
+        Files.createDirectory(replacement);
+        Path keeper = Files.writeString(replacement.resolve("keep.txt"), "unmanaged");
+        try {
+            PortableInstall.replace(home.toFile(), dir -> {throw new AssertionError("occupied destination used");});
+            throw new AssertionError("unknown files overwritten");
+        } catch (IOException expected) { assert expected.getMessage().contains("已存在"); }
+        assert Files.readString(keeper).equals("unmanaged");
+        assert Path.of(Files.readString(home.resolve("game_dir")).trim()).equals(selectedAfterRetry);
+        assert Files.readString(save).equals("original");
+        System.out.println("PASS: initial install, replacement, recovery, occupied slots, save preservation and concurrent imports");
     }
 }

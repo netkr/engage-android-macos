@@ -2,7 +2,13 @@
 
 《火焰纹章 Engage》2.0.0 的非官方 Android 原生移植，基于 [Somniel v0.1.7a](https://github.com/teton-dev/somniel)。支持 64 位 ARM 设备，最低系统版本为 Android 10（API 29）。
 
-## 公开版下载与首次启动
+## 本地构建版 0.1.7a-import.1
+
+打开应用后点「选择游戏文件夹」，选中同时存放本体、更新和 DLC 的游戏目录，例如手机上的“下载/火焰纹章 Engage”。应用会查看这一层及其直属子目录。也可以点「选择游戏文件（可多选）」导入单个合并包，或自行勾选多个文件。
+
+本体支持 NSP、XCI，配套更新和 DLC 可以是 NSZ。新手机需准备自己的 `prod.keys`，部分文件还需要匹配的 `title.keys`。在「导入预览」核对本体、更新和 DLC，点「确认导入」。当前运行时需要最终游戏版本为 2.0.0，原版 v0 本体可以搭配独立的 2.0.0 更新。只有旧本体时，应用会提示补选更新。XCI 的容器读取有合成测试覆盖，真实卡带镜像的真机启动仍待验证。
+
+## GitHub 下载版 0.1.7a-nsp
 
 GitHub Releases 提供的 **`Engage-Android-Game.apk` 不包含游戏或密钥**。新手机首次使用前，请准备自己的 `prod.keys`，以及一个同时包含游戏本体和 2.0.0 内容的 `.nsp` 文件。[下载公开版 APK](https://github.com/renmianxiao/Engage-Android/releases/download/v0.1.7a-nsp/Engage-Android-Game.apk)
 
@@ -31,6 +37,7 @@ GitHub Releases 提供的 **`Engage-Android-Game.apk` 不包含游戏或密钥**
 - 将 `ENGAGE_LOCAL_WORKSPACE` 指向外部依赖目录。脚本会在其中寻找 `.android-build-tools/` 下的 Android SDK Platform 35、Build Tools 35、NDK r27c 和本地签名文件 `signing/debug.p12`。具体工具目录布局见[构建脚本](./AndroidCore/tools/build_game_host.py)。
 - 同一外部目录还需包含电脑版开发环境的 `Game/launcher-current.txt`、`Game/.launcher/<版本>/runtime/`、该版本的 `LICENSE`，以及 `Trainer/build/runtime/deps/include/` 头文件。
 - 将与脚本固定 SHA-256 匹配的上游参考 APK 放在 `AndroidCore/vendor/inputs/Somniel-reference.apk`。首次构建需要下载并校验 Java 依赖及相应的许可文件。
+- NSZ 所用的 zstd 1.5.7 解码源码随项目提供。构建脚本校验源码，并用同一 Android NDK 编译 arm64 解码库。[zstd 许可证](./AndroidCore/vendor/zstd-1.5.7/LICENSE)
 
 准备好依赖后，在仓库根目录运行以下命令。
 

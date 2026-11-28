@@ -5,9 +5,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 /** Extracts the player's own compatible Engage NSP into a fresh game directory. */
 public final class Extractor {
@@ -19,7 +19,7 @@ public final class Extractor {
     /** An original base game is present, but lacks the executable supported by this host. */
     public static final class NeedUpdateException extends ExtractException {
         public NeedUpdateException() {
-            super("这个 NSP 的本体主程序与此移植版支持的 2.0.0 不匹配。请重新选择包含 2.0.0 游戏内容的完整 Engage NSP。");
+            super("已检测到旧版 Engage 本体，请补选自己的 2.0.0 更新文件。");
         }
     }
 
@@ -41,6 +41,12 @@ public final class Extractor {
             Files.move(stage.resolve("exefs"), exefs, StandardCopyOption.ATOMIC_MOVE);
             Files.move(stage.resolve("romfs.bin"), out.toPath().resolve("romfs.bin"),
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(stage,"dlc-*.romfs")) {
+                for (Path part : files) Files.move(part,out.toPath().resolve(part.getFileName()),
+                        StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            }
+            Files.move(stage.resolve("engage-dlc.txt"),out.toPath().resolve("engage-dlc.txt"),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally { removeTree(stage); }
     }
 
@@ -60,30 +66,69 @@ public final class Extractor {
 
     /** optionalUpdate is used by the legacy installer only. Caller owns the streams and staging cleanup. */
     public static void runSingle(Source base, Source optionalUpdate, InputStream[] keyFiles, File out, Progress p) throws IOException {
-        String[] present = out.list();
-        if (present == null || present.length != 0) throw new ExtractException("导入需要空的临时目录。");
-        checkCancelled(p);
-        p.update("正在识别游戏与版本", 0, 0);
-        Keys keys = new Keys();
-        for (InputStream in : keyFiles) keys.load(in);
-        Pfs0 input = new Pfs0(base);
-        Pfs0 separate = optionalUpdate == null ? null : new Pfs0(optionalUpdate);
-        Map<String,byte[]> tickets = new HashMap<>();
-        readTickets(input, tickets);
-        if (separate != null) readTickets(separate, tickets);
-        Nca.TitleKeys tk = id -> tickets.containsKey(id) ? tickets.get(id) : keys.find(id);
-        NspCatalog original = new NspCatalog(input, keys, tk);
-        Nca game = original.base();
-        if (game == null) {
-            if (original.patch() != null) throw new ExtractException("这个文件只有更新。请选择包含游戏本体的完整 2.0.0 NSP。");
-            throw new ExtractException("未找到《火焰纹章 Engage》游戏本体的内容清单。");
+        Map<String,Source> inputs = new LinkedHashMap<>();
+        inputs.put("本体",base);
+        if (optionalUpdate != null) inputs.put("更新",optionalUpdate);
+        try (ImportSelection.Scan scan = scan(inputs,keyFiles,out.getParentFile(),p)) {
+            if (optionalUpdate != null) {
+                // The legacy dialog assigns the first file to the base and the second to the patch.
+                scan.candidates.removeIf(item -> (item.source.equals("更新") && item.titleId == NspCatalog.BASE_ID)
+                        || (item.source.equals("本体") && item.titleId == NspCatalog.PATCH_ID));
+            }
+            ImportSelection selected = scan.resolve(Collections.emptyMap());
+            if (optionalUpdate != null && selected.update == null && selected.conflicts.isEmpty())
+                throw new ExtractException("所选的更新文件没有兼容的 Engage 2.0.0 更新内容。");
+            if (selected.base != null && selected.update == null && !selected.base.supported
+                    && selected.conflicts.isEmpty() && optionalUpdate == null) throw new NeedUpdateException();
+            runSelected(selected,out,p);
         }
-        Nca update = (separate == null ? original : new NspCatalog(separate, keys, tk)).patch();
-        if (separate != null && update == null) throw new ExtractException("所选的更新文件没有 Engage 更新内容。");
-        Nca target = update == null ? game : update;
-        Nca.Section ex = target.sections[0];
+    }
+
+    public static ImportSelection.Scan scan(Map<String,Source> sources, InputStream[] keyFiles, File scratch, Progress p)
+            throws IOException {
+        checkCancelled(p);
+        Keys keys = new Keys();
+        for (InputStream stream : keyFiles) keys.load(stream);
+        Map<String,byte[]> tickets = new HashMap<>();
+        ImportSelection.Scan scan = new ImportSelection.Scan();
+        Map<String,GameContainer> packages = new LinkedHashMap<>();
+        String label = "";
+        try {
+            for (Map.Entry<String,Source> entry : sources.entrySet()) {
+                label = entry.getKey();
+                p.update("正在扫描 " + label,packages.size(),sources.size());
+                GameContainer container = GameContainer.open(entry.getValue(),scratch,p::cancelled);
+                scan.containers.add(container);
+                packages.put(label,container);
+                readTickets(container,tickets);
+            }
+            Nca.TitleKeys tk = id -> tickets.containsKey(id) ? tickets.get(id) : keys.find(id);
+            for (Map.Entry<String,GameContainer> entry : packages.entrySet()) {
+                label = entry.getKey();
+                checkCancelled(p);
+                List<ImportSelection.Candidate> items = new NspCatalog(label,entry.getValue(),keys,tk).read();
+                if (items.isEmpty()) scan.skipped.add(label + "：没有匹配的 Engage 游戏内容");
+                scan.candidates.addAll(items);
+            }
+            return scan;
+        } catch (IOException | RuntimeException ex) {
+            try { scan.close(); } catch (IOException cleanup) { ex.addSuppressed(cleanup); }
+            if (ex instanceof InterruptedIOException) throw ex;
+            throw new ExtractException(label + "：" + ex.getMessage(),ex);
+        }
+    }
+
+    private static Pfs0 programFiles(Nca program) throws IOException {
+        Nca.Section ex = program.sections[0];
         if (ex == null || ex.fsType != 1) throw new ExtractException("游戏文件缺少可独立核对版本的主程序。");
-        Pfs0 modules = NspCatalog.partition(target, ex);
+        return NspCatalog.partition(program,ex);
+    }
+
+    static boolean hasSupportedBuild(Nca program) throws IOException {
+        return hasSupportedBuild(programFiles(program));
+    }
+
+    private static boolean hasSupportedBuild(Pfs0 modules) throws IOException {
         byte[] header = new byte[0x100];
         for (String name : MODULES) {
             Pfs0.Entry entry = modules.named(name);
@@ -94,11 +139,40 @@ public final class Extractor {
             String magic = name.equals("main.npdm") ? "META" : "NSO0";
             for (int i = 0; i < 4; i++)
                 if (header[i] != magic.charAt(i)) throw new ExtractException("游戏程序文件格式无效：" + name);
-            if (name.equals("main") && !Arrays.equals(Arrays.copyOfRange(header, 0x40, 0x60), MAIN_BUILD)) {
-                if (update == null) throw new NeedUpdateException();
-                throw new ExtractException("此更新的主程序与 Engage 2.0.0 不匹配。请选择完整的 2.0.0 NSP。");
-            }
+            if (name.equals("main") && !Arrays.equals(Arrays.copyOfRange(header, 0x40, 0x60), MAIN_BUILD))
+                return false;
         }
+        return true;
+    }
+
+    /** Verifies and extracts into the caller's empty staging directory. */
+    public static void runSelected(ImportSelection selection, File out, Progress p) throws IOException {
+        if (selection.problem != null) throw new ExtractException(selection.problem);
+        String[] present = out.list();
+        if (present == null || present.length != 0) throw new ExtractException("导入需要空的临时目录。");
+        checkCancelled(p);
+        Nca game = selection.base.contents.get(0).nca;
+        Nca update = selection.update == null ? null : selection.update.contents.get(0).nca;
+        Nca target = update == null ? game : update;
+        Nca.Section ex = target.sections[0], romInfo = romSection(target);
+        if (ex == null || romInfo == null) throw new ExtractException("缺少游戏主程序或资源。");
+        long romBytes = Nca.ivfcData(romInfo)[1];
+        if (romBytes < 0x50 || romBytes > (64L << 30)) throw new ExtractException("RomFS 数据大小无效。");
+        long need = selection.scratchBytes + romBytes + (ex.end - ex.start) + (512L << 20);
+        for (ImportSelection.Candidate addon : selection.dlc)
+            for (NspCatalog.Content content : addon.contents) need += content.size;
+        if (out.getUsableSpace() < need)
+            throw new ExtractException(String.format(Locale.ROOT,"手机空间不足，导入至少需要 %.1f GB 可用空间。",need/1e9));
+        byte[] buffer = new byte[2 << 20];
+        Map<Source,byte[]> hashes = new IdentityHashMap<>();
+        if (selection.update != null) verifyHash(selection.update.contents.get(0),"更新",buffer,hashes,p);
+        p.update("正在验证主程序与资源",0,0);
+        Pfs0 modules = programFiles(target);
+        if (!hasSupportedBuild(modules)) {
+            if (update == null) throw new NeedUpdateException();
+            throw new ExtractException("更新的主程序与 Engage 2.0.0 不匹配，请重新选择更新文件。");
+        }
+        verifyHash(selection.base.contents.get(0),"本体",buffer,hashes,p);
         Nca.Section baseRom = romSection(game), rom = romSection(target);
         if (baseRom == null || baseRom.encType == 4 || rom == null)
             throw new ExtractException("游戏文件缺少完整的本体 RomFS 数据。");
@@ -114,7 +188,6 @@ public final class Extractor {
             throw new ExtractException(String.format(java.util.Locale.ROOT, "手机空间不足，导入至少需要 %.1f GB 可用空间。", (total + (512L << 20)) / 1e9));
         File exefs = new File(out, "exefs");
         if (!exefs.mkdir()) throw new ExtractException("无法创建临时游戏目录。");
-        byte[] buffer = new byte[2 << 20];
         long done = 0;
         for (String name : MODULES) {
             Pfs0.Entry entry = modules.named(name);
@@ -123,7 +196,88 @@ public final class Extractor {
         }
         copy(image, new File(out, "romfs.bin"), buffer, done, total, p);
         checkCancelled(p);
+        StringBuilder manifest = new StringBuilder("engage-dlc-v1\n");
+        for (ImportSelection.Candidate addon : selection.dlc) {
+            p.update("正在校验 DLC " + addon.dlcIndex,0,0);
+            int part = 0;
+            boolean marker = false;
+            for (NspCatalog.Content content : addon.contents) {
+                verifyHash(content,"DLC " + addon.dlcIndex,buffer,hashes,p);
+                Nca.Section data = romSection(content.nca);
+                if (data == null) throw new ExtractException("DLC 缺少 RomFS 资源。");
+                long[] bounds = Nca.ivfcData(data);
+                Source dlcImage = NspCatalog.slice(content.nca.open(data),bounds[0],bounds[1]);
+                marker |= hasDlcMarker(dlcImage,addon.dlcIndex);
+                File path = new File(out,"dlc-" + addon.dlcIndex + "-" + (++part) + ".romfs");
+                copy(dlcImage,path,buffer,0,dlcImage.size(),p);
+            }
+            if (!marker) throw new ExtractException("DLC " + addon.dlcIndex + " 缺少对应的游戏标记文件。");
+            manifest.append(addon.dlcIndex).append('\n');
+        }
+        checkCancelled(p);
+        Files.write(new File(out,"engage-dlc.txt").toPath(),
+                manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),StandardOpenOption.CREATE_NEW);
         p.update("导入完成", total, total);
+    }
+
+    /** Engage reads availability for the empty e0 and h0 files in the two add-on RomFS roots. */
+    private static boolean hasDlcMarker(Source image, int index) throws IOException {
+        byte[] header = new byte[80];
+        image.readFully(0,header,0,header.length);
+        ByteBuffer h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+        if (h.getLong(0) != header.length) throw new ExtractException("DLC 的 RomFS 文件头无效。");
+        Source files = NspCatalog.slice(image,h.getLong(56),h.getLong(64));
+        byte[] entry = new byte[32], name = new byte[2];
+        ByteBuffer info = ByteBuffer.wrap(entry).order(ByteOrder.LITTLE_ENDIAN);
+        for (long pos = 0; pos < files.size();) {
+            files.readFully(pos,entry,0,entry.length);
+            long nameLength = Integer.toUnsignedLong(info.getInt(28));
+            long length = entry.length + ((nameLength + 3) & ~3L);
+            if (length > files.size()-pos) throw new ExtractException("DLC 的 RomFS 文件表损坏。");
+            if (nameLength == name.length && info.getInt(0) == 0 && info.getLong(16) == 0) {
+                files.readFully(pos+entry.length,name,0,name.length);
+                if (name[0] == (index == 1 ? 'e' : 'h') && name[1] == '0') return true;
+            }
+            pos += length;
+        }
+        return false;
+    }
+
+    private static void verifyHash(NspCatalog.Content content, String label, byte[] buffer,
+                                   Map<Source,byte[]> hashes, Progress p) throws IOException {
+        byte[] digest = hashes.get(content.raw);
+        if (digest == null) {
+            String stage = (content.compressed ? "正在解压并校验" : "正在校验") + label;
+            p.update(stage,0,content.size);
+            if (content.raw instanceof NczSource) {
+                digest = ((NczSource)content.raw).digest(p::cancelled,done -> p.update(stage,done,content.size));
+            } else {
+                MessageDigest sha;
+                try { sha = MessageDigest.getInstance("SHA-256"); }
+                catch (NoSuchAlgorithmException ex) { throw new AssertionError(ex); }
+                for (long pos = 0; pos < content.size;) {
+                    checkCancelled(p);
+                    int length = (int)Math.min(content.size-pos,buffer.length);
+                    content.raw.readFully(pos,buffer,0,length);
+                    sha.update(buffer,0,length);
+                    pos += length;
+                    p.update(stage,pos,content.size);
+                }
+                digest = sha.digest();
+            }
+            hashes.put(content.raw,digest);
+        }
+        if (!Arrays.equals(digest,Keys.fromHex(content.hash))) throw new ExtractException(label + " 的 SHA-256 与清单不符。");
+    }
+
+    static boolean hasRomLayout(Nca nca, boolean allowDelta) {
+        Nca.Section rom = romSection(nca);
+        if (rom == null || (rom.encType != 1 && rom.encType != 3 && !(allowDelta && rom.encType == 4))) return false;
+        try {
+            long[] range = Nca.ivfcData(rom);
+            return range[0] >= 0 && range[1] >= 0x50 && range[1] <= (64L << 30)
+                    && (rom.encType == 4 || range[0] <= rom.end - rom.start - range[1]);
+        } catch (ExtractException invalid) { return false; }
     }
 
     private static Nca.Section romSection(Nca n) {
@@ -171,8 +325,8 @@ public final class Extractor {
     }
 
     /** Common tickets: the (encrypted) title key by rights id. Personalized tickets cannot be used without the console's key. */
-    private static void readTickets(Pfs0 nsp, Map<String, byte[]> out) throws IOException {
-        for (Pfs0.Entry e : nsp.entries) {
+    private static void readTickets(GameContainer nsp, Map<String, byte[]> out) throws IOException {
+        for (GameContainer.Entry e : nsp.entries()) {
             if (!e.name.toLowerCase(java.util.Locale.ROOT).endsWith(".tik") || e.size < 0x2C0 || e.size > 0x4000) continue;
             byte[] t = new byte[(int) e.size];
             nsp.open(e).readFully(0, t, 0, t.length);
@@ -187,7 +341,8 @@ public final class Extractor {
             if ((t[body + 0x141] & 0xff) != 0) continue; // personalized (RSA-wrapped) key
             byte[] key = new byte[16];
             System.arraycopy(t, body + 0x40, key, 0, 16);
-            out.put(Keys.hex(t, body + 0x160, 16), key);
+            byte[] previous = out.put(Keys.hex(t, body + 0x160, 16), key);
+            if (previous != null && !Arrays.equals(previous,key)) throw new ExtractException("所选文件包含冲突的票据。");
         }
     }
 

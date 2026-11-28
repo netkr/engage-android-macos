@@ -11,10 +11,12 @@
 #include <sys/system_properties.h>
 
 #include "debug_log.h"
+#include "dlc_manifest.h"
 #include "hook.h"
 #include "thread.h"
 
 extern const char *som_data_dir(void);
+extern const char *som_game_dir(void);
 uint32_t bind_system_event(GuestCtx *c, uint64_t ev, int autoclear);
 
 #define ACCOUNT_R_INVALID 0x7c67u
@@ -208,21 +210,28 @@ static void diag_observer(GuestCtx *c) {
 
 /* Add-on content. The two DLC packs of the game (title ids ...F001 = E0, ...F002 = H0; AddOnContentIndex 1 and 2,
  * see DLCManager.GetAddOnContentIndex) hold only empty marker files, and the game decides by the list alone.
- * On by default; <data>/no_dlc turns the packs off. */
+ * New installs record validated indices in the active game's manifest. */
 #define AOC_BASE_ID 0x0100A6301214F000ull
-static const int g_aoc_indices[] = {1, 2};
+#define AOC_NOT_FOUND 0x202u /* nn::fs::ResultPathNotFound */
+static pthread_once_t aoc_once = PTHREAD_ONCE_INIT;
+static int aoc_mask;
 
-static int aoc_enabled(void) {
-    static int v = -1;
-    if (v < 0) {
-        char p[600];
-        snprintf(p, sizeof p, "%s/no_dlc", som_data_dir());
-        v = access(p, F_OK) != 0;
-        som_log("aoc: %s add-on content packs (touch <data>/no_dlc to hide them)", v ? "exposing 2" : "hiding");
-    }
-    return v;
+static void read_aoc_manifest(void) {
+    char path[1024], legacy[1024], receipt[1024];
+    if (snprintf(legacy, sizeof legacy, "%s/no_dlc", som_data_dir()) >= (int)sizeof legacy) return;
+    if (snprintf(path, sizeof path, "%s/engage-dlc.txt", som_game_dir()) >= (int)sizeof path) return;
+    if (snprintf(receipt, sizeof receipt, "%s/.engage-import-v2", som_game_dir()) >= (int)sizeof receipt) return;
+    aoc_mask = dlc_load(path, legacy, receipt);
+    som_log("aoc: active DLC mask %d", aoc_mask);
 }
-static int aoc_count(void) { return aoc_enabled() ? (int)(sizeof g_aoc_indices / sizeof g_aoc_indices[0]) : 0; }
+static int aoc_available(void) {
+    pthread_once(&aoc_once, read_aoc_manifest);
+    return aoc_mask;
+}
+static int aoc_count(void) {
+    int mask = aoc_available();
+    return !!(mask & 1) + !!(mask & 2);
+}
 
 static void aoc_initialize(GuestCtx *c) {
     (void)c;
@@ -233,12 +242,12 @@ static void aoc_count_hook(GuestCtx *c) { ret_x(c, aoc_count()); }
 /* int ListAddOnContent(AddOnContentIndex *out, int offset, int count) */
 static void aoc_list(GuestCtx *c) {
     int *out = arg_p(c, 0);
-    int offset = (int)arg_x(c, 1), count = (int)arg_x(c, 2), n = aoc_count(), w = 0;
-    for (int i = offset; out && i < n && w < count; i++) out[w++] = g_aoc_indices[i];
-    ret_x(c, w);
+    ret_x(c, dlc_list_indices(aoc_available(), out, (int)arg_x(c, 1), (int)arg_x(c, 2)));
 }
 static void aoc_base_id(GuestCtx *c) { ret_x(c, AOC_BASE_ID); }
-static void aoc_prepare(GuestCtx *c) { ret_x(c, 0); } /* Result: success, content is local */
+static void aoc_prepare(GuestCtx *c) {
+    ret_x(c, dlc_contains(aoc_available(), (int)arg_x(c, 0)) ? 0 : AOC_NOT_FOUND);
+}
 
 /* Result GetAddOnContentListChangedEvent(os::SystemEventType *): the list never changes, the event never fires */
 static uint32_t g_aoc_event_wh;
@@ -250,12 +259,14 @@ static void aoc_changed_event(GuestCtx *c) {
 
 /* Result QueryMountAddOnContentCacheSize(size_t *out, int index) */
 static void fs_aoc_cache_size(GuestCtx *c) {
+    if (!dlc_contains(aoc_available(), (int)arg_x(c, 1))) { ret_x(c, AOC_NOT_FOUND); return; }
     uint64_t *out = arg_p(c, 0);
     if (out) *out = 0x4000;
     ret_x(c, 0);
 }
 /* Result MountAddOnContent(const char *name, int index, void *cache, size_t size): the packs are empty */
 static void fs_aoc_mount(GuestCtx *c) {
+    if (!dlc_contains(aoc_available(), (int)arg_x(c, 1))) { ret_x(c, AOC_NOT_FOUND); return; }
     som_log("aoc: mount \"%s\" index %d", (const char *)arg_p(c, 0), (int)arg_x(c, 1));
     ret_x(c, 0);
 }

@@ -3,46 +3,66 @@ package dev.teton.somniel.extract;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 
-/** Select the game's program by its packaged content metadata, independently of NSP entry order or tickets. */
+/** Reads one container's packaged content metadata after tickets from every source are available. */
 final class NspCatalog {
     static final long BASE_ID = 0x0100A6301214E000L;
-    static final long PATCH_ID = 0x0100A6301214E800L;
-    private final Pfs0 nsp;
+    static final long PATCH_ID = BASE_ID + 0x800;
+    static final long DLC_ID = BASE_ID + 0x1000;
+    static final long HOST_VERSION = 327680; // Engage 2.0.0 CNMT version
+    private final String label;
+    private final GameContainer container;
     private final Keys keys;
-    private final Nca.TitleKeys titleKeys;
-    private final Map<String, Pfs0.Entry> archives = new HashMap<>();
-    private Record base, patch;
+    private final Nca.TitleKeys tickets;
+    private final Map<String,GameContainer.Entry> archives = new LinkedHashMap<>();
 
-    private static final class Record {
-        final long version, size;
-        final String id;
-        Record(long version, long size, String id) { this.version = version; this.size = size; this.id = id; }
+    static final class Content {
+        final String hash, id;
+        final Source raw;
+        final Nca nca;
+        final long size;
+        final boolean compressed;
+
+        Content(GameContainer.Entry entry, Source raw, Nca nca, String hash, String id) {
+            this.hash = hash;
+            this.id = id;
+            this.raw = raw;
+            this.nca = nca;
+            this.size = entry.size;
+            this.compressed = entry.compressed;
+        }
     }
 
-    NspCatalog(Pfs0 nsp, Keys keys, Nca.TitleKeys titleKeys) throws IOException {
-        this.nsp = nsp;
+    NspCatalog(String label, GameContainer container, Keys keys, Nca.TitleKeys tickets) {
+        this.label = label;
+        this.container = container;
         this.keys = keys;
-        this.titleKeys = titleKeys;
-        for (Pfs0.Entry entry : nsp.entries) {
+        this.tickets = tickets;
+    }
+
+    List<ImportSelection.Candidate> read() throws IOException {
+        List<ImportSelection.Candidate> candidates = new ArrayList<>();
+        for (GameContainer.Entry entry : container.entries()) {
             String name = entry.name.toLowerCase(Locale.ROOT);
-            if (!name.endsWith(".nca")) continue;
-            if (archives.put(name, entry) != null) throw new ExtractException("NSP 中有重复的内容文件名。");
+            if (name.endsWith(".nca") && archives.put(name,entry) != null)
+                throw new ExtractException("包中有重复的内容文件名。");
         }
-        for (Pfs0.Entry file : archives.values()) {
-            Source data = nsp.open(file);
-            if (!Nca.isGameMeta(data, keys)) continue;
-            Nca meta = new Nca(data, keys, titleKeys);
+        for (GameContainer.Entry entry : archives.values()) {
+            Source data = container.open(entry);
+            if (!Nca.isGameMeta(data,keys)) continue;
+            Nca meta = new Nca(data,keys,tickets);
             for (Nca.Section section : meta.sections) {
                 if (section == null || section.fsType != 1) continue;
-                Pfs0 files = partition(meta, section);
-                for (Pfs0.Entry entry : files.entries)
-                    if (entry.name.toLowerCase(Locale.ROOT).endsWith(".cnmt")) parse(files.open(entry));
+                Pfs0 files = partition(meta,section);
+                for (Pfs0.Entry file : files.entries) {
+                    if (!file.name.toLowerCase(Locale.ROOT).endsWith(".cnmt")) continue;
+                    ImportSelection.Candidate candidate = parse(files.open(file),meta.programId);
+                    if (candidate != null) candidates.add(candidate);
+                }
             }
         }
+        return candidates;
     }
 
     static Source slice(Source src, long offset, long length) throws IOException {
@@ -56,53 +76,54 @@ final class NspCatalog {
         return new Pfs0(slice(content.open(section), range[0], range[1]));
     }
 
-    private void parse(Source file) throws IOException {
-        byte[] header = new byte[0x20];
-        file.readFully(0, header, 0, header.length);
+    private ImportSelection.Candidate parse(Source file, long metaId) throws IOException {
+        byte[] header = new byte[32];
+        file.readFully(0,header,0,header.length);
         ByteBuffer h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
-        long id = h.getLong(0);
-        boolean isPatch = (header[12] & 255) == 0x81 && id == PATCH_ID;
-        if (!isPatch && ((header[12] & 255) != 0x80 || id != BASE_ID)) return;
-        int ext = h.getShort(14) & 0xffff, count = h.getShort(16) & 0xffff;
-        long version = h.getInt(8) & 0xffffffffL;
-        if (ext < 8 || count < 1 || 0x20L + ext + 0x38L * count > file.size())
+        long id = h.getLong(0), version = Integer.toUnsignedLong(h.getInt(8));
+        int type = header[12] & 255;
+        boolean base = type == 0x80 && id == BASE_ID, patch = type == 0x81 && id == PATCH_ID;
+        int index = type == 0x82 && (id == DLC_ID+1 || id == DLC_ID+2) ? (int)(id-DLC_ID) : 0;
+        if (!base && !patch && index == 0) return null;
+        if (id != metaId) throw new ExtractException("清单与所在内容的游戏标识不符。");
+        int ext = Short.toUnsignedInt(h.getShort(14)), count = Short.toUnsignedInt(h.getShort(16));
+        if (ext < (index != 0 ? 12 : 8) || count == 0 || 32L+ext+56L*count > file.size())
             throw new ExtractException("游戏内容清单损坏。");
-        byte[] relation = new byte[8];
-        file.readFully(0x20, relation, 0, 8);
-        long relatedId = ByteBuffer.wrap(relation).order(ByteOrder.LITTLE_ENDIAN).getLong();
-        if ((isPatch && relatedId != BASE_ID) || (!isPatch && relatedId != 0 && relatedId != PATCH_ID))
-            throw new ExtractException("游戏与更新的内容清单不匹配。");
-        byte[] entries = new byte[count * 0x38];
-        file.readFully(0x20 + ext, entries, 0, entries.length);
-        Record program = null;
-        for (int p = 0; p < entries.length; p += 0x38) {
-            if (entries[p + 0x36] != 1 || entries[p + 0x37] != 0) continue;
-            if (program != null) throw new ExtractException("游戏清单有多个主程序。");
+        byte[] relation = new byte[Math.min(ext,12)];
+        file.readFully(32,relation,0,relation.length);
+        ByteBuffer r = ByteBuffer.wrap(relation).order(ByteOrder.LITTLE_ENDIAN);
+        long owner = r.getLong(0);
+        if (base ? owner != 0 && owner != PATCH_ID : owner != BASE_ID)
+            throw new ExtractException("游戏与附加内容的归属不匹配。");
+        long required = index == 0 ? 0 : Integer.toUnsignedLong(r.getInt(8));
+        List<Content> contents = new ArrayList<>();
+        byte[] record = new byte[56];
+        for (int i = 0; i < count; i++) {
+            file.readFully(32L+ext+56L*i,record,0,record.length);
+            if (index == 0 ? record[54] != 1 || record[55] != 0 : record[54] != 2) continue;
+            String contentId = Keys.hex(record,32,16);
             long size = 0;
-            // The size occupies five bytes. The sixth is ContentAttributes.
-            for (int j = 0; j < 5; j++) size |= ((long) entries[p + 0x30 + j] & 255) << (8 * j);
-            program = new Record(version, size, Keys.hex(entries, p + 0x20, 16));
+            for (int b = 0; b < 5; b++) size |= (record[48+b] & 255L) << (8*b);
+            GameContainer.Entry entry = archives.get(contentId+".nca");
+            if (entry == null || size != entry.size) throw new ExtractException("清单指定的内容缺失或大小不符。");
+            Source raw = container.open(entry);
+            Nca nca = new Nca(raw,keys,tickets);
+            if (index != 0 ? (nca.contentType != 4 && nca.contentType != 5) || nca.programId != id
+                    : nca.contentType != Nca.TYPE_PROGRAM || (nca.programId != BASE_ID && !(patch && nca.programId == PATCH_ID)))
+                throw new ExtractException("数据的类型或游戏标识与清单不符。");
+            contents.add(new Content(entry,raw,nca,Keys.hex(record,0,32),contentId));
         }
-        if (program == null) throw new ExtractException("游戏内容清单缺少主程序。");
-        Record previous = isPatch ? patch : base;
-        if (previous != null && previous.version == version && !previous.id.equals(program.id))
-            throw new ExtractException("NSP 中同一版本的主程序清单有冲突。");
-        if (previous == null || previous.version < version) {
-            if (isPatch) patch = program;
-            else base = program;
+        if (contents.isEmpty() || (index == 0 && contents.size() != 1))
+            throw new ExtractException("清单中的主程序或 DLC 数据无效。");
+        boolean supported = true;
+        if (index == 0) {
+            Content program = contents.get(0);
+            // A streaming NCZ can place ExeFS at the very end. Read only its headers during preview.
+            boolean hasRom = Extractor.hasRomLayout(program.nca,patch);
+            if (base && !hasRom) throw new ExtractException("游戏本体缺少完整的 RomFS 数据。");
+            supported = hasRom && (program.compressed ? version == HOST_VERSION
+                    : Extractor.hasSupportedBuild(program.nca));
         }
-    }
-
-    Nca base() throws IOException { return open(base, false); }
-    Nca patch() throws IOException { return open(patch, true); }
-
-    private Nca open(Record rec, boolean isPatch) throws IOException {
-        if (rec == null) return null;
-        Pfs0.Entry entry = archives.get(rec.id + ".nca");
-        if (entry == null || rec.size != entry.size) throw new ExtractException("NSP 缺少清单指定的主程序或其大小不符。");
-        Nca n = new Nca(nsp.open(entry), keys, titleKeys);
-        if (n.contentType != Nca.TYPE_PROGRAM || (n.programId != BASE_ID && !(isPatch && n.programId == PATCH_ID)))
-            throw new ExtractException("主程序与《火焰纹章 Engage》的内容清单不符。");
-        return n;
+        return new ImportSelection.Candidate(label,id,version,index,required,contents,supported);
     }
 }

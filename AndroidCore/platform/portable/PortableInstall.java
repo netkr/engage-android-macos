@@ -19,8 +19,10 @@ final class PortableInstall {
     interface Extraction { void extract(File emptyDir) throws IOException; }
     private static final ReentrantLock LOCK = new ReentrantLock();
     private static final String DEST = "portable-game";
+    private static final String ALTERNATE = "portable-game-next";
     private static final String INCOMING = ".portable-game.incoming";
-    private static final String RECEIPT = ".engagepack-v1-complete";
+    private static final String LEGACY_RECEIPT = ".engagepack-v1-complete";
+    private static final String RECEIPT = ".engage-import-v2";
 
     private PortableInstall() {}
 
@@ -36,14 +38,14 @@ final class PortableInstall {
                 String line = r.readLine();
                 if (line != null && !line.trim().isEmpty()) {
                     File dir = new File(line.trim());
-                    if (new File(dir, "exefs/main").isFile()) return dir;
+                    if (new File(dir, "exefs/main").isFile()) return dir.getCanonicalFile();
                 }
             }
         }
-        return home;
+        return home.getCanonicalFile();
     }
 
-    private static void clearIncoming(Path path) throws IOException {
+    private static void clearTree(Path path) throws IOException {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return;
         // walkFileTree's default is not to follow links. Never recurse into game_dir or a save.
         Files.walkFileTree(path, new SimpleFileVisitor<Path>() {
@@ -61,7 +63,8 @@ final class PortableInstall {
 
     private static boolean committed(File dest) {
         return Files.isDirectory(dest.toPath(), LinkOption.NOFOLLOW_LINKS)
-                && Files.isRegularFile(new File(dest, RECEIPT).toPath(), LinkOption.NOFOLLOW_LINKS)
+                && (Files.isRegularFile(new File(dest, RECEIPT).toPath(), LinkOption.NOFOLLOW_LINKS)
+                || Files.isRegularFile(new File(dest, LEGACY_RECEIPT).toPath(), LinkOption.NOFOLLOW_LINKS))
                 && playable(dest);
     }
 
@@ -84,33 +87,65 @@ final class PortableInstall {
 
     private static boolean restoreOrKeep(File home) throws IOException {
         File selected = active(home);
-        File dest = new File(home, DEST);
         if (playable(selected)) {
-            if (selected.equals(dest) && committed(dest) && !new File(home, "spike.on").isFile())
-                activate(home, dest);
+            if (managed(home, selected) && committed(selected) && !new File(home, "spike.on").isFile())
+                activate(home, selected);
             return true;
         }
-        if (!committed(dest)) return false;
-        activate(home, dest);
-        return true;
+        for (String slot : new String[]{DEST, ALTERNATE}) {
+            File dest = new File(home, slot);
+            if (committed(dest)) {
+                activate(home, dest);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean managed(File home, File dir) {
+        return dir.equals(new File(home, DEST)) || dir.equals(new File(home, ALTERNATE));
+    }
+
+    private static File otherSlot(File home, File selected) {
+        return new File(home, selected.equals(new File(home, DEST)) ? ALTERNATE : DEST);
     }
 
     static void recover(File home) throws IOException {
         if (home == null || !LOCK.tryLock()) return;
         try {
+            home = home.getCanonicalFile();
             restoreOrKeep(home);
-            clearIncoming(home.toPath().resolve(INCOMING));
+            clearTree(home.toPath().resolve(INCOMING));
+            File selected = active(home);
+            if (managed(home, selected) && committed(selected)) {
+                File inactive = otherSlot(home, selected);
+                if (committed(inactive)) clearTree(inactive.toPath());
+            }
         } finally { LOCK.unlock(); }
     }
 
     static void install(File home, Extraction extraction) throws IOException {
+        publish(home, extraction, false);
+    }
+
+    static void replace(File home, Extraction extraction) throws IOException {
+        publish(home, extraction, true);
+    }
+
+    private static void publish(File home, Extraction extraction, boolean replace) throws IOException {
         if (home == null || !home.isDirectory()) throw new IOException("无法访问手机的应用存储。");
         if (!LOCK.tryLock()) throw new IOException("已有导入任务正在运行，请稍后重试。");
         try {
+            home = home.getCanonicalFile();
             Path incoming = home.toPath().resolve(INCOMING);
-            clearIncoming(incoming);
-            if (restoreOrKeep(home)) return;
-            File dest = new File(home, DEST);
+            clearTree(incoming);
+            if (restoreOrKeep(home) && !replace) return;
+            File selected = active(home);
+            File dest = otherSlot(home, selected);
+            if (selected.toPath().startsWith(dest.toPath())) dest = new File(home, ALTERNATE);
+            if (selected.toPath().startsWith(dest.toPath()))
+                throw new IOException("当前游戏位于目标目录内，请重新选择安装位置。");
+            if (replace && committed(dest)) clearTree(dest.toPath());
             if (Files.exists(dest.toPath(), LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("目标游戏目录已存在且不完整，已保留其内容。可选择「使用原始游戏文件」。");
             Files.createDirectory(incoming);
@@ -119,10 +154,10 @@ final class PortableInstall {
                 extraction.extract(stage.toFile());
                 if (!playable(stage.toFile())) throw new IOException("游戏数据不完整，请重新制作游戏数据包。");
                 Files.createFile(stage.resolve(RECEIPT));
-                if (restoreOrKeep(home)) return;
+                if (!replace && restoreOrKeep(home)) return;
                 Files.move(stage, dest.toPath(), StandardCopyOption.ATOMIC_MOVE);
                 activate(home, dest);
-            } finally { clearIncoming(incoming); }
+            } finally { clearTree(incoming); }
         } finally { LOCK.unlock(); }
     }
 }

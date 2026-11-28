@@ -141,6 +141,36 @@ def obtain(filename, url, digest):
     return path
 
 
+def build_zstd(native):
+    """Compile the decode-only C library for the Android ABI, independently of libsomniel."""
+    # Decode-only subset, verified against the Git blobs in meta/zstd tag v1.5.7.
+    root = CORE / "vendor/zstd-1.5.7"
+    inputs = sorted((p for p in root.rglob("*") if p.is_file()),
+                    key=lambda p: p.relative_to(root).as_posix())
+    manifest = hashlib.sha256()
+    for path in inputs:
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        name = path.relative_to(root).as_posix()
+        manifest.update(f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode())
+    if manifest.hexdigest() != "6348b7e04f24560f8e391c82f12866b80ba9c822715f140a5ec1286f2feeeef5":
+        raise ValueError("zstd 1.5.7 decoder source hash mismatch")
+    sources = [p for p in inputs if p.suffix == ".c"]
+    with TemporaryDirectory(dir=WORK) as temp:
+        stage = Path(temp)
+        cc = NDK / "bin/clang.exe"
+        flags = ["--target=aarch64-linux-android29", f"--sysroot={NDK / 'sysroot'}",
+                 f"-resource-dir={NDK / 'lib/clang/18'}", "-O2", "-fPIC", "-fvisibility=hidden",
+                 "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-I", root]
+        objects = []
+        for src in [CORE / "platform/ncz_zstd.c", *sorted(sources)]:
+            obj = stage / (src.stem + ".o")
+            run(cc, *flags, "-fintegrated-cc1", "-c", src, "-o", obj)
+            objects.append(obj)
+        run(cc, *flags, f"-fuse-ld={NDK / 'bin/ld.lld.exe'}", "-shared", "-Wl,--no-undefined",
+            "-Wl,-soname,libengage_zstd.so", "-Wl,-z,max-page-size=16384", "-s",
+            *objects, "-o", native / "libengage_zstd.so")
+
+
 def java_dependencies():
     maven = "https://repo.maven.apache.org/maven2/"
     modules = {
@@ -157,6 +187,7 @@ def java_dependencies():
 def add_licenses(apk, dependencies):
     prefix = "assets/licenses/"
     files = {
+        "zstd-1.5.7/LICENSE": CORE / "vendor/zstd-1.5.7/LICENSE",
         "Somniel/COPYING": ROOT / "LICENSE",
         "Somniel/THIRD_PARTY_NOTICES.md": ROOT / "THIRD_PARTY_NOTICES.md",
         "volk/LICENSE.md": TP / "volk/LICENSE.md",
@@ -192,7 +223,7 @@ def add_licenses(apk, dependencies):
 
 def build_java_dex(resource_java, dependencies):
     from settings_locale import localize_settings_sources
-    from portable.stage_setup import stage_portable_activity
+    from portable.stage_setup import stage_portable_activity, stage_portable_sidebar
 
     source_root = MAIN / "java"
     with TemporaryDirectory(dir=WORK) as scratch:
@@ -200,12 +231,12 @@ def build_java_dex(resource_java, dependencies):
         localized = tmp / "localized"
         overrides = {path.relative_to(localized): path for path in localize_settings_sources(source_root, localized)}
         sidebar = overrides[Path("dev/teton/somniel/Sidebar.java")]
-        sidebar.write_text(stage_trainer_ui(sidebar.read_text(encoding="utf-8")), encoding="utf-8")
+        sidebar.write_text(stage_portable_sidebar(stage_trainer_ui(sidebar.read_text(encoding="utf-8"))), encoding="utf-8")
         activity = overrides[Path("dev/teton/somniel/SomnielActivity.java")]
         activity.write_text(stage_portable_activity(activity.read_text(encoding="utf-8")), encoding="utf-8")
         sources = [overrides.get(path.relative_to(source_root), path) for path in sorted(source_root.rglob("*.java"))]
         portable = CORE / "platform/portable"
-        sources.extend(portable / name for name in ("PortableInstall.java", "PortableSetup.java"))
+        sources.extend(portable / name for name in ("PortableInstall.java", "PortableSetup.java", "GameDocuments.java", "DocumentInputs.java"))
         classes = tmp / "classes"
         classes.mkdir()
         classpath = os.pathsep.join(map(str, [SDK, *dependencies.values()]))
@@ -256,7 +287,7 @@ def package(native, key_assets):
     run(BT / "aapt2.exe", "link", "-I", WORK / "framework.apk", "--manifest", xml,
         "--java", generated, "--custom-package", "dev.teton.somniel",
         "--min-sdk-version", "29", "--target-sdk-version", "35",
-        "--version-code", "5", "--version-name", "0.1.7a-nsp", "-A", MAIN / "assets", "-o", raw, resources)
+        "--version-code", "6", "--version-name", "0.1.7a-import.1", "-A", MAIN / "assets", "-o", raw, resources)
     java = JDK / "java.exe"
     dependencies = java_dependencies()
     dex_files = build_java_dex(generated / "dev/teton/somniel/R.java", dependencies)
@@ -274,7 +305,7 @@ def package(native, key_assets):
         for entry in original.infolist():
             if entry.filename.startswith("org/"):
                 apk.writestr(entry.filename, original.read(entry), compress_type=entry.compress_type)
-        for name in ("libsomniel.so", "libSDL3.so", "libc++_shared.so", "libxlate.so"):
+        for name in ("libsomniel.so", "libSDL3.so", "libc++_shared.so", "libxlate.so", "libengage_zstd.so"):
             apk.write(native / name, f"lib/{ABI}/{name}", compress_type=ZIP_STORED)
         add_licenses(apk, dependencies)
     aligned = WORK / "aligned.apk"
@@ -314,4 +345,5 @@ if __name__ == "__main__":
     else:
         with ZipFile(reference) as release:
             native = build_native(release)
+    build_zstd(native)
     package(native, key_assets)
