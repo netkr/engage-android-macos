@@ -1,10 +1,21 @@
 # engage-android-macos
 
+> [!IMPORTANT]
+> **免责声明**
+>
+> - **本项目只是一个启动器**，不包含《火焰纹章 Engage》的游戏本体、游戏资源，也不包含任何解密密钥（`prod.keys`、`title.keys`）。本仓库和发布的 APK 都不提供这些内容，也不提供获取途径。
+> - 使用者需要自行合法购买正版游戏，并从**自己的设备**中提取游戏文件和密钥。请勿使用来源不明的游戏文件或密钥。
+> - 本项目仅用于**学习和技术交流**，是**非营利**项目，不收取任何费用，也不接受任何形式的商业使用。
+> - 本项目与任天堂（Nintendo）、Intelligent Systems 及其关联公司没有任何关系，也未获得其授权或认可。《火焰纹章》及相关名称、商标和游戏内容的权利归各自权利人所有。
+> - 本项目按 GPL-3.0 许可证“按原样”提供，不附带任何担保。使用本项目产生的一切后果由使用者自行承担。请在遵守所在地法律法规的前提下使用。
+> - 如果权利人认为本项目侵犯了其合法权益，请通过 [Issues](https://github.com/netkr/engage-android-macos/issues) 联系，核实后将及时处理或删除。
+
+## 简介
+
 《火焰纹章 Engage》非官方 Android 原生移植的分支版本，在 Windows 之外增加了 **macOS 构建支持**。支持 64 位 ARM 设备，最低系统版本为 Android 10（API 29）。
 
 - 上游：[renmianxiao/Engage-Android](https://github.com/renmianxiao/Engage-Android)（0.1.7a-import.2），它本身基于 [Somniel v0.1.7a](https://github.com/teton-dev/somniel)。
 - 本分支没有改动游戏宿主、导入器和训练器的源码，只调整了构建脚本、版本号和产物命名。版本号从 v0.1.0 重新开始计数。
-- 游戏本体和密钥都需要玩家自备，本仓库和发布的 APK 中均不包含。
 
 ## 下载 v0.1.0
 
