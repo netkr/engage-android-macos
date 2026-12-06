@@ -41,7 +41,12 @@ LOCAL = dependency_root()
 TOOLS = LOCAL / ".android-build-tools"
 SDK = TOOLS / "platform-35/android-35/android.jar"
 BT = TOOLS / "build-tools-35/android-15"
-NDK = TOOLS / "android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64"
+# NDK 预编译工具所在的宿主目录；macOS 的 darwin-x86_64 为通用二进制，Apple Silicon 可直接运行。
+HOST = {"win32": "windows-x86_64", "darwin": "darwin-x86_64"}.get(sys.platform, "linux-x86_64")
+EXE = ".exe" if os.name == "nt" else ""
+NDK = TOOLS / f"android-ndk-r27c/toolchains/llvm/prebuilt/{HOST}"
+if "JAVA_HOME" not in os.environ and os.name != "nt":
+    raise SystemExit("请设置 JAVA_HOME，指向 JDK 17 或更高版本")
 JDK = Path(os.environ.get("JAVA_HOME", "D:/Program Files (x86)/PyCharm/PyCharm 2026.1.4/jbr")) / "bin"
 APP = "com.engage.portable"
 ABI = "arm64-v8a"
@@ -81,7 +86,7 @@ def build_native(release):
     main.write_text(prepare_main(main.read_text(encoding="utf-8")), encoding="utf-8")
     renderer = WORK / "vkr.c"
     render_source = prepare_texture_renderer(prepare_vkr((CPP / "nvn/vkr.c").read_text(encoding="utf-8")))
-    shader_tools = TOOLS / "android-ndk-r27c/shader-tools/windows-x86_64"
+    shader_tools = TOOLS / f"android-ndk-r27c/shader-tools/{HOST}"
     render_source = prepare_bloom_renderer(render_source, shader_tools, WORK)
     render_source = prepare_blur_blit(render_source)
     renderer.write_text(prepare_lights(render_source, WORK, shader_tools), encoding="utf-8")
@@ -104,7 +109,7 @@ def build_native(release):
                            CORE / "platform/portable_clock.c",
                            CORE / "platform/system_driver.c", CORE / "platform/rtld_bind.c"]
     include = LOCAL / "Trainer/build/runtime/deps/include"
-    cc = NDK / "bin/clang.exe"
+    cc = NDK / f"bin/clang{EXE}"
     flags = ["--target=aarch64-linux-android29", f"--sysroot={NDK / 'sysroot'}",
              f"-resource-dir={NDK / 'lib/clang/18'}", "-O2", "-fPIC", "-DVK_NO_PROTOTYPES",
              "-DVK_USE_PLATFORM_ANDROID_KHR", "-I", include, "-I", CPP, "-I", CPP / "nvn", "-I", TP / "volk",
@@ -121,7 +126,7 @@ def build_native(release):
         return obj
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         objects = list(pool.map(compile, sources))
-    run(cc, *flags, f"-fuse-ld={NDK / 'bin/ld.lld.exe'}", "-shared", "-Wl,--no-undefined",
+    run(cc, *flags, f"-fuse-ld={NDK / ('bin/ld.lld' + EXE)}", "-shared", "-Wl,--no-undefined",
         "-Wl,-soname,libsomniel.so", "-Wl,-z,max-page-size=16384", "-s", *objects,
         "-L", native, "-lSDL3", "-landroid", "-llog", "-lmediandk", "-laaudio", "-ldl", "-lm", "-o", native / "libsomniel.so")
     return native
@@ -157,7 +162,7 @@ def build_zstd(native):
     sources = [p for p in inputs if p.suffix == ".c"]
     with TemporaryDirectory(dir=WORK) as temp:
         stage = Path(temp)
-        cc = NDK / "bin/clang.exe"
+        cc = NDK / f"bin/clang{EXE}"
         flags = ["--target=aarch64-linux-android29", f"--sysroot={NDK / 'sysroot'}",
                  f"-resource-dir={NDK / 'lib/clang/18'}", "-O2", "-fPIC", "-fvisibility=hidden",
                  "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-I", root]
@@ -166,7 +171,7 @@ def build_zstd(native):
             obj = stage / (src.stem + ".o")
             run(cc, *flags, "-fintegrated-cc1", "-c", src, "-o", obj)
             objects.append(obj)
-        run(cc, *flags, f"-fuse-ld={NDK / 'bin/ld.lld.exe'}", "-shared", "-Wl,--no-undefined",
+        run(cc, *flags, f"-fuse-ld={NDK / ('bin/ld.lld' + EXE)}", "-shared", "-Wl,--no-undefined",
             "-Wl,-soname,libengage_zstd.so", "-Wl,-z,max-page-size=16384", "-s",
             *objects, "-o", native / "libengage_zstd.so")
 
@@ -240,14 +245,14 @@ def build_java_dex(resource_java, dependencies):
         classes = tmp / "classes"
         classes.mkdir()
         classpath = os.pathsep.join(map(str, [SDK, *dependencies.values()]))
-        run(JDK / "javac.exe", "--release", "17", "-encoding", "UTF-8", "-classpath", classpath,
+        run(JDK / f"javac{EXE}", "--release", "17", "-encoding", "UTF-8", "-classpath", classpath,
             "-d", classes, *sources, resource_java, CORE / "platform/EngageApplication.java", TRAINER / "TrainerPanel.java")
         app_jar = tmp / "app.jar"
         with ZipFile(app_jar, "w") as archive:
             for file in sorted(classes.rglob("*.class")):
                 archive.write(file, file.relative_to(classes))
         dex = tmp / "dex.zip"
-        run(JDK / "java.exe", "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", BT / "lib/d8.jar",
+        run(JDK / f"java{EXE}", "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", BT / "lib/d8.jar",
             "com.android.tools.r8.D8", "--release", "--min-api", "29", "--lib", SDK,
             "--output", dex, app_jar, *dependencies.values())
         with ZipFile(dex) as archive:
@@ -255,7 +260,7 @@ def build_java_dex(resource_java, dependencies):
 
 
 def package(native, key_assets):
-    symbols = subprocess.check_output([NDK / "bin/llvm-nm.exe", "-D", "--defined-only",
+    symbols = subprocess.check_output([NDK / f"bin/llvm-nm{EXE}", "-D", "--defined-only",
                                        native / "libsomniel.so"], encoding="utf-8").split()
     if any("Java_dev_teton_somniel_TrainerPanel_" + method not in symbols
            for method in ("nativeState", "nativeRoster", "nativeApply", "nativeFactor",
@@ -282,17 +287,17 @@ def package(native, key_assets):
     with ZipFile(SDK) as jar, ZipFile(WORK / "framework.apk", "w") as reduced:
         for name in ("AndroidManifest.xml","resources.arsc"):
             reduced.writestr(name, jar.read(name))
-    run(BT / "aapt2.exe", "compile", "--dir", MAIN / "res", "-o", resources)
+    run(BT / f"aapt2{EXE}", "compile", "--dir", MAIN / "res", "-o", resources)
     generated = WORK / "generated"
-    run(BT / "aapt2.exe", "link", "-I", WORK / "framework.apk", "--manifest", xml,
+    run(BT / f"aapt2{EXE}", "link", "-I", WORK / "framework.apk", "--manifest", xml,
         "--java", generated, "--custom-package", "dev.teton.somniel",
         "--min-sdk-version", "29", "--target-sdk-version", "35",
         "--version-code", "7", "--version-name", "0.1.7a-import.2", "-A", MAIN / "assets", "-o", raw, resources)
-    java = JDK / "java.exe"
+    java = JDK / f"java{EXE}"
     dependencies = java_dependencies()
     dex_files = build_java_dex(generated / "dev/teton/somniel/R.java", dependencies)
     def resource_ids(path):
-        listing = subprocess.check_output([BT / "aapt2.exe", "dump", "resources", path], encoding="utf-8")
+        listing = subprocess.check_output([BT / f"aapt2{EXE}", "dump", "resources", path], encoding="utf-8")
         return dict(re.findall(r"^\s*resource (0x[0-9a-f]+) ([^\s]+)", listing, flags=re.MULTILINE))
     published = resource_ids(reference)
     if not published or resource_ids(raw) != published:
@@ -309,7 +314,7 @@ def package(native, key_assets):
             apk.write(native / name, f"lib/{ABI}/{name}", compress_type=ZIP_STORED)
         add_licenses(apk, dependencies)
     aligned = WORK / "aligned.apk"
-    run(BT / "zipalign.exe", "-f", "-P", "16", "4", raw, aligned)
+    run(BT / f"zipalign{EXE}", "-f", "-P", "16", "4", raw, aligned)
     key = TOOLS / "signing/debug.p12"
     output = CORE / "build" / ("Engage-Android-Private.apk" if key_assets else "Engage-Android-Game.apk")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -318,7 +323,7 @@ def package(native, key_assets):
         run(java, "-jar", BT / "lib/apksigner.jar", "sign", "--ks", key, "--ks-pass", "pass:android",
             "--v4-signing-enabled", "false", "--out", signed, aligned)
         run(java, "-jar", BT / "lib/apksigner.jar", "verify", "--verbose", signed)
-        run(BT / "zipalign.exe", "-c", "-P", "16", "4", signed)
+        run(BT / f"zipalign{EXE}", "-c", "-P", "16", "4", signed)
         signed.replace(output)
     print(output)
 

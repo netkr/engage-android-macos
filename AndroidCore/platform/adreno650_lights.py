@@ -10,10 +10,13 @@ import hashlib
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 
 from adreno650_window_ids import window_delta
 from adreno650_half import half_edits
+
+EXE = ".exe" if sys.platform == "win32" else ""
 
 
 # OpNop separates independently inserted instruction ranges and is stripped.
@@ -186,7 +189,7 @@ OpFunctionEnd
 def _assemble_delta(assembly, work, shader_tools, expected_hash, chunk_sizes=(37, 5, 69, 606)):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         target = Path(tmp) / "delta.spv"
-        subprocess.run([Path(shader_tools) / "spirv-as.exe", "--target-env", "vulkan1.1",
+        subprocess.run([Path(shader_tools) / f"spirv-as{EXE}", "--target-env", "vulkan1.1",
                         "--preserve-numeric-ids", "-o", target, "-"],
                        input=assembly.encode("ascii"), check=True)
         blob = target.read_bytes()

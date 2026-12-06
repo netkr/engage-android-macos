@@ -2,13 +2,16 @@
 from pathlib import Path
 import struct
 import subprocess
+import sys
+
+EXE = ".exe" if sys.platform == "win32" else ""
 
 
 def _shader_array(name, shader, defines, shader_tools, work):
     binary = work / f"{name}.spv"
-    subprocess.run([shader_tools / "glslc.exe", "--target-env=vulkan1.0", "-O",
+    subprocess.run([shader_tools / f"glslc{EXE}", "--target-env=vulkan1.0", "-O",
                     *defines, shader, "-o", binary], check=True)
-    subprocess.run([shader_tools / "spirv-val.exe", "--target-env", "vulkan1.0",
+    subprocess.run([shader_tools / f"spirv-val{EXE}", "--target-env", "vulkan1.0",
                     binary], check=True)
     words = [f"0x{word:08x}" for word, in struct.iter_unpack("<I", binary.read_bytes())]
     lines = ["    " + ", ".join(words[i:i + 8]) + "," for i in range(0, len(words), 8)]
