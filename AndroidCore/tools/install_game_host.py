@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import subprocess
 from local_workspace import dependency_root
+from version import VERSION
 
 CORE = Path(__file__).resolve().parents[1]
 PACKAGE = "com.engage.portable"
@@ -58,7 +59,7 @@ def main():
     files.append((args.romfs, REMOTE + "/romfs.bin"))
     if not all(path.is_file() for path, _ in files):
         ap.error("Generate the Android RomFS image and provide the local ExeFS first.")
-    run("install", "--abi", "arm64-v8a", "-r", CORE / "build/Engage-Android-Game.apk")
+    run("install", "--abi", "arm64-v8a", "-r", CORE / f"build/engage-android-v{VERSION}-arm64.apk")
     run("shell", "am", "force-stop", PACKAGE)
     run("shell", "mkdir", "-p", REMOTE + "/exefs")
     shell_uid = subprocess.check_output([*adb, "shell", "id", "-u"], text=True).strip()

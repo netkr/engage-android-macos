@@ -4,10 +4,10 @@
 
 1. 安装后怎样开始玩
 
-新版 0.1.7a-import.2
+v0.1.0
 
-下载安装 Engage-Android-Game.apk。已装旧版时可直接覆盖更新，保留现有存档。
-https://github.com/renmianxiao/Engage-Android/releases/download/v0.1.7a-import.2/Engage-Android-Game.apk
+下载安装 engage-android-v0.1.0-arm64.apk。本版使用独立签名，不能覆盖安装原项目发布的 APK。已装原版时，请先按第 3 节导出存档，卸载原版后再安装本版。
+https://github.com/netkr/engage-android-macos/releases/download/v0.1.0/engage-android-v0.1.0-arm64.apk
 
 1. 把自己的游戏本体、更新和 DLC 放在同一个游戏文件夹里，例如“下载/火焰纹章 Engage”。可以分放在该文件夹的直属子目录。支持 NSP 或 XCI 本体，更新和 DLC 也可以使用 NSZ。只有原版 1.0.0 本体时可以单独导入；同时提供兼容的 2.0.0 更新时，应用会优先使用更新。
 2. 打开应用，点「选择游戏文件夹」，进入游戏文件夹并允许访问。只有一个合并包、或文件提供方不支持选目录时，可点「选择游戏文件（可多选）」。
@@ -16,11 +16,6 @@ https://github.com/renmianxiao/Engage-Android/releases/download/v0.1.7a-import.2
 5. 要换一套文件，先在游戏内保存，再从游戏设置进入重新导入。若要从 2.0.0 切回 1.0.0，请先按第 3 节导出存档。新版进度在旧版的兼容性尚未验证。
 
 小米 12X 已用原版 NSP 单独启动至 1.0.0 标题画面。1.0.0 使用游戏原生帧率，第 4、5 节的修改功能需要 2.0.0。用同一原版 NSP 加独立 2.0.0 更新和两份 DLC 时，游戏挂载了两份 DLC，第 17 章保存的进度也能在重启后读回。两份 DLC 都要求更新，纯 1.0.0 会跳过它们。真实 XCI 卡带镜像的真机启动尚待验证。
-
-旧版 0.1.7a-nsp
-https://github.com/renmianxiao/Engage-Android/releases/download/v0.1.7a-nsp/Engage-Android-Game.apk
-
-该版按钮为「选择 2.0.0 游戏 NSP」。新手机需选一个包含本体和 2.0.0 内容的完整 NSP，再按提示选择自己的 prod.keys，必要时同时选 title.keys，导入完成后点「启动游戏」。同签名覆盖升级会保留应用数据，卸载会清除应用目录中的存档。
 
 如果弹出「要安装模组加载器 Cobalt 吗？」，使用本版内置的 36 项金手指可以直接点 暂不安装。
 

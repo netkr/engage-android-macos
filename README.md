@@ -1,58 +1,134 @@
-# Engage Android
+# engage-android-macos
 
-《火焰纹章 Engage》的非官方 Android 原生移植，基于 [Somniel v0.1.7a](https://github.com/teton-dev/somniel)。支持 64 位 ARM 设备，最低系统版本为 Android 10（API 29）。
+《火焰纹章 Engage》非官方 Android 原生移植的分支版本，在 Windows 之外增加了 **macOS 构建支持**。支持 64 位 ARM 设备，最低系统版本为 Android 10（API 29）。
 
-## 下载安卓版 0.1.7a-import.2
+- 上游：[renmianxiao/Engage-Android](https://github.com/renmianxiao/Engage-Android)（0.1.7a-import.2），它本身基于 [Somniel v0.1.7a](https://github.com/teton-dev/somniel)。
+- 本分支没有改动游戏宿主、导入器和训练器的源码，只调整了构建脚本、版本号和产物命名。版本号从 v0.1.0 重新开始计数。
+- 游戏本体和密钥都需要玩家自备，本仓库和发布的 APK 中均不包含。
 
-在手机上安装 `Engage-Android-Game.apk`，游戏和密钥由玩家自备。已安装旧版的玩家可直接覆盖更新，保留原有数据和存档。[下载新版 APK](https://github.com/renmianxiao/Engage-Android/releases/download/v0.1.7a-import.2/Engage-Android-Game.apk)
+## 下载 v0.1.0
+
+[下载 engage-android-v0.1.0-arm64.apk](https://github.com/netkr/engage-android-macos/releases/download/v0.1.0/engage-android-v0.1.0-arm64.apk)
+
+- 本版本使用独立签名，**不能覆盖安装**上游发布的 APK。已装上游版本时，先在「游戏设置 → 存档导入与导出」中导出存档，卸载后再安装本版，最后导入存档。卸载会清除应用目录中的存档。
+- 这个 APK 在 macOS 上构建。和上游 0.1.7a-import.2 逐文件比对过：原生库各段大小与导出符号一致，差异只来自编译时间戳和换行符。尚未在真机上做完整测试。
+
+## 使用
 
 打开应用后点「选择游戏文件夹」，选中同时存放本体、更新和 DLC 的游戏目录，例如手机上的“下载/火焰纹章 Engage”。应用会查看这一层及其直属子目录。也可以点「选择游戏文件（可多选）」导入单个合并包，或自行勾选多个文件。
 
 本体支持 NSP、XCI，配套更新和 DLC 可以是 NSZ。新手机需准备自己的 `prod.keys`，部分文件还需要匹配的 `title.keys`。在「导入预览」核对目标版本、更新和每项 DLC，再点「确认导入」。
 
-- **本体和 2.0.0 更新**放在一起时，应用优先导入 2.0.0，并匹配兼容 DLC。小米 12X 已用原版 NSP、独立 NSZ 更新和两份 NSZ DLC 实测。游戏挂载了两份 DLC，在第 17 章保存后，重新启动游戏也能读回该存档。
-- **只有原版 1.0.0 本体**时，可以直接导入。小米 12X 已用原版 NSP 单独启动至标题画面，显示 Ver. 1.0.0。该版本使用游戏原生帧率。36 项内置金手指、角色 SP 和资源修改需要 2.0.0。实测的两份 DLC 均要求更新，选择原版时会在预览中列为跳过。
-- 独立 1.x 更新尚未适配。原版搭配这类更新时，预览会提示仅安装 1.0.0，可继续补选 2.0.0 更新。XCI 的容器读取通过了合成样本测试，真实卡带镜像的真机启动仍待验证。
+- **本体和 2.0.0 更新**放在一起时，应用优先导入 2.0.0，并匹配兼容 DLC。
+- **只有原版 1.0.0 本体**时可以直接导入，使用游戏原生帧率。36 项内置金手指、角色 SP 和资源修改需要 2.0.0。
+- 独立 1.x 更新尚未适配。真实 XCI 卡带镜像的真机启动仍待验证。
 
-## 旧版下载 0.1.7a-nsp
-
-旧版首次使用时需要自己的 `prod.keys`，以及一个同时包含游戏本体和 2.0.0 内容的 `.nsp` 文件。[下载旧版 APK](https://github.com/renmianxiao/Engage-Android/releases/download/v0.1.7a-nsp/Engage-Android-Game.apk)
-
-1. 打开 Engage，点「选择 2.0.0 游戏 NSP」，选中上述 NSP。单独的更新包、只有初版内容的本体和 XCI 均不适用于这个入口。
-2. 点「选择自己的密钥文件」，选自己的 `prod.keys`。如果 NSP 的票据无法提供可用的标题密钥，同时选与该游戏匹配的 `title.keys`。应用会继续读取刚选的 NSP。
-3. 导入完成后点「启动游戏」。游戏数据会保存在手机上，以后打开应用可直接游玩。
-
-如果这份应用已经导入过有效密钥，就会跳过选密钥这一步。
-
-公开版包含全部 36 项内置金手指。游戏内用安卓返回手势或返回键打开「游戏设置」→「数值与资源」，可以修改角色 SP、军队资源及经验和 SP 获取倍率。触控、画质和存档的操作见[安卓版使用说明](./Engage-安卓版使用说明.txt)。
+游戏内用安卓返回手势或返回键打开「游戏设置」。触控、画质、存档、金手指和常见问题见[使用说明](./docs/user-guide.zh-CN.txt)。
 
 ## 源码
 
 | 目录 | 内容 |
 | --- | --- |
 | `AndroidCore/platform/` | 安卓适配、画面修正、中文界面与训练器接入 |
-| `AndroidCore/vendor/somniel/` | Somniel 宿主、第三方组件和本项目修改过的 NSP 导入器 |
-| `AndroidCore/tools/` | 构建、安装与资源处理脚本 |
+| `AndroidCore/vendor/somniel/` | Somniel 宿主、第三方组件和上游修改过的 NSP 导入器 |
+| `AndroidCore/tools/` | 构建、安装与资源处理脚本；版本号在 `version.py` |
 | `Trainer/` | 角色 SP、资源和金手指的共享逻辑 |
 
-## 在 Windows 上构建
+## 构建
 
-当前构建脚本依赖本地开发环境。克隆仓库后，需要准备以下输入。
+构建只需要一个仓库外的依赖目录，通过环境变量 `ENGAGE_LOCAL_WORKSPACE` 指定，以下记作 `$WS`。脚本按 `sys.platform` 自动选择 NDK 的宿主目录（`darwin-x86_64`、`windows-x86_64` 或 `linux-x86_64`）。
 
-- 安装 Python 3 和带 `javac` 的 JDK 17 或更高版本，并设置 `JAVA_HOME`。
-- 将 `ENGAGE_LOCAL_WORKSPACE` 指向外部依赖目录。脚本会在其中寻找 `.android-build-tools/` 下的 Android SDK Platform 35、Build Tools 35、NDK r27c 和本地签名文件 `signing/debug.p12`。具体工具目录布局见[构建脚本](./AndroidCore/tools/build_game_host.py)。
-- 同一外部目录还需包含电脑版开发环境的 `Game/launcher-current.txt`、`Game/.launcher/<版本>/runtime/`、该版本的 `LICENSE`，以及 `Trainer/build/runtime/deps/include/` 头文件。
-- 将与脚本固定 SHA-256 匹配的上游参考 APK 放在 `AndroidCore/vendor/inputs/Somniel-reference.apk`。首次构建需要下载并校验 Java 依赖及相应的许可文件。
-- NSZ 所用的 zstd 1.5.7 解码源码随项目提供。构建脚本校验源码，并用同一 Android NDK 编译 arm64 解码库。[zstd 许可证](./AndroidCore/vendor/zstd-1.5.7/LICENSE)
+### 依赖目录布局
 
-准备好依赖后，在仓库根目录运行以下命令。
+```text
+$WS/
+├── .android-build-tools/
+│   ├── platform-35/android-35/        # Android SDK Platform 35
+│   ├── build-tools-35/android-15/     # Build-Tools 35.0.0
+│   ├── android-ndk-r27c/              # NDK 27.2.12479018
+│   └── signing/debug.p12              # 签名密钥库，密码为 android
+├── Game/
+│   ├── launcher-current.txt           # 一行版本号，例如 0.1.0-alpha.17
+│   └── .launcher/<版本号>/
+│       ├── runtime/                   # engage-pc-recomp 的 runtime/ 目录
+│       └── LICENSE                    # engage-pc-recomp 的许可证
+└── Trainer/build/runtime/deps/include/
+    ├── SDL3/                          # SDL 3.4.20 头文件
+    ├── vulkan/                        # Vulkan-Headers v1.4.367
+    └── vk_video/                      # 同上
+```
+
+此外，仓库内的 `AndroidCore/vendor/inputs/Somniel-reference.apk` 需要放上游 [Somniel v0.1.7a](https://github.com/teton-dev/somniel/releases/tag/v0.1.7a) 的 `Somniel-0.1.7a.apk`。脚本会校验其 SHA-256 为 `af029030c21a6821677a74dbef09029608a96de29bcb67f948b31943225013fb`，并从中取用 `libSDL3.so` 等预编译库。首次构建时，脚本会下载 Java 依赖和许可文本并校验哈希。
+
+Vulkan-Headers 不放也能编译，但会回退到 NDK 自带的 1.3.275，生成的原生库和发布版不一致。
+
+### 在 macOS 上构建
+
+在 Apple Silicon 上验证过，NDK r27c 的 macOS 工具是通用二进制。需要 Python 3、Git，以及 JDK 17 或更高版本。
+
+```bash
+export WS="$HOME/engage-workspace"
+export JAVA_HOME="$(/usr/libexec/java_home -v 17)"   # 或指向任意 JDK 17+ 的 Contents/Home
+mkdir -p "$WS"/{sdk,src}
+
+# 1. Android SDK（命令行工具从 https://developer.android.com/studio#command-tools 下载，解压到 $WS/sdk/cmdline-tools/latest）
+"$WS/sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$WS/sdk" --licenses
+"$WS/sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$WS/sdk" \
+  "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+T="$WS/.android-build-tools"; mkdir -p "$T/platform-35" "$T/build-tools-35" "$T/signing"
+ln -sfn "$WS/sdk/platforms/android-35"  "$T/platform-35/android-35"
+ln -sfn "$WS/sdk/build-tools/35.0.0"    "$T/build-tools-35/android-15"
+ln -sfn "$WS/sdk/ndk/27.2.12479018"     "$T/android-ndk-r27c"
+
+# 2. 签名密钥库（仅本地使用，不要提交）
+"$JAVA_HOME/bin/keytool" -genkeypair -keystore "$T/signing/debug.p12" -storetype PKCS12 \
+  -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+  -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+# 3. engage-pc-recomp runtime
+git clone --depth 1 https://gitlab.com/engage-pc-recomp/engage-pc-recomp "$WS/src/engage-pc-recomp"
+V="$(tr -d '\r\n' < "$WS/src/engage-pc-recomp/VERSION")"
+mkdir -p "$WS/Game/.launcher/$V"
+ln -sfn "$WS/src/engage-pc-recomp/runtime" "$WS/Game/.launcher/$V/runtime"
+cp "$WS/src/engage-pc-recomp/LICENSE" "$WS/Game/.launcher/$V/LICENSE"
+echo "$V" > "$WS/Game/launcher-current.txt"
+
+# 4. SDL3 与 Vulkan 头文件
+I="$WS/Trainer/build/runtime/deps/include"; mkdir -p "$I"
+git clone --depth 1 --branch release-3.4.20 https://github.com/libsdl-org/SDL "$WS/src/SDL"
+git clone --depth 1 --branch v1.4.367 https://github.com/KhronosGroup/Vulkan-Headers "$WS/src/Vulkan-Headers"
+ln -sfn "$WS/src/SDL/include/SDL3" "$I/SDL3"
+ln -sfn "$WS/src/Vulkan-Headers/include/vulkan" "$I/vulkan"
+ln -sfn "$WS/src/Vulkan-Headers/include/vk_video" "$I/vk_video"
+
+# 5. 上游参考 APK
+mkdir -p AndroidCore/vendor/inputs
+curl -L -o AndroidCore/vendor/inputs/Somniel-reference.apk \
+  https://github.com/teton-dev/somniel/releases/download/v0.1.7a/Somniel-0.1.7a.apk
+
+# 6. 构建
+ENGAGE_LOCAL_WORKSPACE="$WS" python3 AndroidCore/tools/build_game_host.py
+```
+
+### 在 Windows 上构建
+
+依赖目录布局同上。安装 Python 3 和带 `javac` 的 JDK 17 或更高版本，设置 `JAVA_HOME` 和 `ENGAGE_LOCAL_WORKSPACE`，然后在仓库根目录运行：
 
 ```powershell
 python AndroidCore/tools/build_game_host.py
 ```
 
-安装包输出到 `AndroidCore/build/Engage-Android-Game.apk`。默认构建不含密钥。
+### 产物
+
+安装包输出到 `AndroidCore/build/engage-android-v0.1.0-arm64.apk`，默认不含密钥。
+
+使用 `--prod-keys` 生成的私人构建输出为 `engage-android-v0.1.0-arm64-private.apk`，其中包含你的密钥，已被 `.gitignore` 排除，**请勿分发**。
 
 ## 许可证与致谢
 
-本分支于 2026 年 11 月 27 日发布的源码包含对上游 NSP 解析和密钥导入流程的修改。本项目沿用 Somniel 的 [GNU GPL v3.0](./LICENSE)。各第三方组件保留原有许可和署名，详见[第三方声明](./AndroidCore/vendor/somniel/THIRD_PARTY_NOTICES.md)和[上游项目说明](./AndroidCore/vendor/somniel/README.md)。
+本项目沿用 Somniel 的 [GNU GPL v3.0](./LICENSE)。
+
+- 上游 [renmianxiao/Engage-Android](https://github.com/renmianxiao/Engage-Android) 完成了安卓适配、中文界面、训练器、NSP/XCI/NSZ 导入等全部功能开发，本分支只增加了 macOS 构建支持。
+- 上游于 2026 年 11 月 27 日发布的源码包含对 Somniel NSP 解析和密钥导入流程的修改。
+- NSZ 解码使用随项目提供的 zstd 1.5.7 源码（[许可证](./AndroidCore/vendor/zstd-1.5.7/LICENSE)）。
+- 各第三方组件保留原有许可和署名，详见[第三方声明](./AndroidCore/vendor/somniel/THIRD_PARTY_NOTICES.md)和 [Somniel 项目说明](./AndroidCore/vendor/somniel/README.md)。

@@ -19,6 +19,7 @@ from urllib.request import urlopen
 from zipfile import ZipFile, ZIP_STORED
 from xml.etree import ElementTree as ET
 from local_workspace import dependency_root
+from version import VERSION, VERSION_CODE
 
 CORE = Path(__file__).resolve().parents[1]
 sys.path.append(str(CORE / "platform"))
@@ -292,7 +293,7 @@ def package(native, key_assets):
     run(BT / f"aapt2{EXE}", "link", "-I", WORK / "framework.apk", "--manifest", xml,
         "--java", generated, "--custom-package", "dev.teton.somniel",
         "--min-sdk-version", "29", "--target-sdk-version", "35",
-        "--version-code", "7", "--version-name", "0.1.7a-import.2", "-A", MAIN / "assets", "-o", raw, resources)
+        "--version-code", VERSION_CODE, "--version-name", VERSION, "-A", MAIN / "assets", "-o", raw, resources)
     java = JDK / f"java{EXE}"
     dependencies = java_dependencies()
     dex_files = build_java_dex(generated / "dev/teton/somniel/R.java", dependencies)
@@ -316,7 +317,7 @@ def package(native, key_assets):
     aligned = WORK / "aligned.apk"
     run(BT / f"zipalign{EXE}", "-f", "-P", "16", "4", raw, aligned)
     key = TOOLS / "signing/debug.p12"
-    output = CORE / "build" / ("Engage-Android-Private.apk" if key_assets else "Engage-Android-Game.apk")
+    output = CORE / "build" / f"engage-android-v{VERSION}-arm64{'-private' if key_assets else ''}.apk"
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as staging:
         signed = Path(staging) / "signed.apk"

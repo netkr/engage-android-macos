@@ -10,6 +10,8 @@ __pycache__/
 *.jks
 *.keys
 *Private.apk
+*-private.apk
+.DS_Store
 *.nsp
 *.xci
 *.nca
